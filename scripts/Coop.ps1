@@ -64,6 +64,7 @@ function Read-KeyTimeout([int]$seconds) {
   }
   return $null
 }
+function Fmt-Xp($x) { ([string]([int64]$x)) -replace '(?<=\d)(?=(\d{3})+$)', ' ' }
 function Write-Utf8([string]$path, [string]$text) { [IO.File]::WriteAllText($path, $text, (New-Object Text.UTF8Encoding $false)) }
 
 # ---------------------------------------------------------------------
@@ -264,7 +265,11 @@ function Set-FikaForceIp($ip) {
 function Ensure-Mods {
   $coop = Get-Content (Join-Path $Repo 'coop.json') -Raw | ConvertFrom-Json
   $state = Join-Path $LocalDir 'mods-installes.json'
-  $done = @(); if (Test-Path $state) { $done = @(Get-Content $state -Raw | ConvertFrom-Json) }
+  $done = @()
+  if (Test-Path $state) {
+    # PowerShell 5.1 renvoie un tableau JSON comme UN objet : on l'aplatit (et on ne garde que les adresses)
+    try { $done = @((Get-Content $state -Raw | ConvertFrom-Json) | ForEach-Object { $_ } | ForEach-Object { if ($_ -is [string]) { $_ } elseif ($_.value) { $_.value } } | ForEach-Object { [string]$_ } | Select-Object -Unique) } catch { $done = @() }
+  }
   $todo = @($coop.mods | Where-Object { $done -notcontains $_.url })
   if ($todo.Count -eq 0) { return }
   W '  Mise a jour des mods...' Cyan
@@ -283,9 +288,11 @@ function Ensure-Mods {
     & $7z x $f "-o$Spt" -y -bso0 -bsp0 | Out-Null
     if ($LASTEXITCODE -gt 1) { Stop-WithMessage "Extraction impossible : $($m.name)" }
     W ' OK' Green
-    $done += $m.url
-    Write-Utf8 $state (ConvertTo-Json @($done))
+    $done = @($done) + [string]$m.url
+    Write-Utf8 $state (ConvertTo-Json -InputObject ([string[]]$done))
   }
+  # l'archive d'un mod contient ses reglages par defaut : on remet nos reglages partages
+  foreach ($k in (Get-Keys $Base)) { if ($k -notlike 'profiles\*') { Copy-Key $Base $User $k } }
 }
 
 # ---------------------------------------------------------------------
@@ -328,7 +335,7 @@ function Resolve-Conflicts($keys) {
                         @{ N = '2'; T = 'Version de ce PC'; I = $li; P = $lp; When = $lWhen; Who = $Me })) {
       W "   [$($side.N)] $($side.T)   " White -NoNewline
       if (-not (Test-Path -LiteralPath $side.P)) { W 'fichier supprime' DarkYellow; continue }
-      if ($side.I) { W ("niv. {0,-3} {1,10:N0} xp" -f $side.I.Level, $side.I.Xp) Cyan -NoNewline; W '   ' -NoNewline }
+      if ($side.I) { W ("niv. {0,-3} {1,10} xp" -f $side.I.Level, (Fmt-Xp $side.I.Xp)) Cyan -NoNewline; W '   ' -NoNewline }
       W "$($side.When)" Gray -NoNewline
       if ($side.Who) { W "  ($($side.Who))" DarkGray } else { W '' }
     }
@@ -442,7 +449,7 @@ function Show-Dashboard {
   foreach ($p in $profiles) {
     $i = Get-ProfileInfo $p.FullName
     if (-not $first) { Label '' }; $first = $false
-    W ("{0,-18}" -f $i.Nick) White -NoNewline; W ("niv. {0,-3}  {1,10:N0} xp" -f $i.Level, $i.Xp) Cyan
+    W ("{0,-18}" -f $i.Nick) White -NoNewline; W ("niv. {0,-3}  {1,10} xp" -f $i.Level, (Fmt-Xp $i.Xp)) Cyan
   }
   W ''
   Label 'RESEAU'
@@ -637,7 +644,7 @@ function Run-History {
   Header "RESTAURER LA VERSION DU $($p[1]) ?"
   foreach ($f in @(Get-ChildItem -LiteralPath (Join-Path $Save 'profiles') -File -Filter *.json -ErrorAction SilentlyContinue)) {
     $pi = Get-ProfileInfo $f.FullName
-    W ("   {0,-18}" -f $pi.Nick) White -NoNewline; W ("niv. {0,-3}  {1,10:N0} xp" -f $pi.Level, $pi.Xp) Cyan
+    W ("   {0,-18}" -f $pi.Nick) White -NoNewline; W ("niv. {0,-3}  {1,10} xp" -f $pi.Level, (Fmt-Xp $pi.Xp)) Cyan
   }
   W ''
   W '  La version actuelle reste dans l''historique (on peut y revenir).' DarkGray
