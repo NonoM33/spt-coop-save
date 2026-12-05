@@ -1,0 +1,14 @@
+{
+  "sptVersion": "4.1.6",
+  "port": 6969,
+  "mods": [
+    { "name": "Fika",            "version": "2.4.6", "url": "https://github.com/project-fika/Fika-Plugin/releases/download/v2.4.6/Fika.Release.2.4.6.zip" },
+    { "name": "Fika Server",     "version": "2.4.2", "url": "https://github.com/project-fika/Fika-Server-CSharp/releases/download/v2.4.2/Fika.Server.Release.2.4.2.zip" },
+    { "name": "BigBrain",        "version": "1.5.0", "url": "https://github.com/DrakiaXYZ/SPT-BigBrain/releases/download/1.5.0/DrakiaXYZ-BigBrain-1.5.0.7z" },
+    { "name": "Waypoints",       "version": "1.9.0", "url": "https://github.com/DrakiaXYZ/SPT-Waypoints/releases/download/1.9.0/DrakiaXYZ-Waypoints-1.9.0.7z" },
+    { "name": "SAIN",            "version": "4.5.1", "url": "https://github.com/ArchangelWTF/SAIN/releases/download/v4.5.1/SAIN.4.5.1.zip" },
+    { "name": "Questing Bots",   "version": "1.2.0", "url": "https://github.com/dwesterwick/SPTQuestingBots/releases/download/1.2.0/QuestingBots-1.2.0.7z" },
+    { "name": "Looting Bots",    "version": "1.8.1", "url": "https://github.com/ozen-m/SPT-LootingBots/releases/download/v1.8.1-spt-4.1/Skwizzy.LootingBots-1.8.1.7z" },
+    { "name": "SVM",             "version": "2.2.3", "url": "https://github.com/GhostFenixx/svm-csharp/releases/download/2.2.3/SVM.Server.Value.Modifier.zip" }
+  ]
+}
