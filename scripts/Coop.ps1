@@ -86,15 +86,17 @@ try { $Port = [int](Get-Content (Join-Path $Repo 'coop.json') -Raw | ConvertFrom
 # ---------------------------------------------------------------------
 #  Git
 # ---------------------------------------------------------------------
-if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
+# Chemin exact de git.exe : les fonctions ci-dessous ne doivent JAMAIS s'appeler elles-memes.
+$GitExe = Get-Command git.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source
+if (-not $GitExe) {
   foreach ($d in @("$env:ProgramFiles\Git\cmd", "${env:ProgramFiles(x86)}\Git\cmd", "$env:LOCALAPPDATA\Programs\Git\cmd")) {
-    if (Test-Path (Join-Path $d 'git.exe')) { $env:Path = "$d;$env:Path"; break }
+    if (Test-Path (Join-Path $d 'git.exe')) { $GitExe = Join-Path $d 'git.exe'; break }
   }
 }
-if (-not (Get-Command git -ErrorAction SilentlyContinue)) { Stop-WithMessage 'Git est introuvable. Relance le script d''installation.' }
+if (-not $GitExe) { Stop-WithMessage 'Git est introuvable. Relance le script d''installation.' }
 
-function Git { $out = & git -C $Repo @args 2>&1 | Out-String; $script:GitOut = $out; return ($LASTEXITCODE -eq 0) }
-function GitOut { $o = & git -C $Repo @args 2>$null; if ($LASTEXITCODE -eq 0) { $o } }
+function Git { $out = & $GitExe -C $Repo @args 2>&1 | Out-String; $script:GitOut = $out; return ($LASTEXITCODE -eq 0) }
+function GitOut { $o = & $GitExe -C $Repo @args 2>$null; if ($LASTEXITCODE -eq 0) { $o } }
 function Repo-Refresh {
   # Le depot local n'est qu'un miroir de GitHub : les vraies donnees locales sont dans SPT.
   if (-not (Git fetch -q origin)) { $script:Online = $false; return $false }
