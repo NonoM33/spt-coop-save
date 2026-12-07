@@ -140,6 +140,21 @@
                      "deps":  [
 
                               ]
+                 },
+                 {
+                     "id":  "mod:2021",
+                     "name":  "Item Valuation",
+                     "version":  "2.1.0",
+                     "url":  "https://sp-mod.com/mod/download/2021/item-valuation/2.1.0",
+                     "kind":  "mod",
+                     "forgeId":  2021,
+                     "page":  "https://sp-mod.com/mod/2021/item-valuation",
+                     "core":  false,
+                     "enabled":  true,
+                     "auto":  false,
+                     "deps":  [
+
+                              ]
                  }
              ]
 }
