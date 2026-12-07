@@ -1,16 +1,16 @@
-# =====================================================================
-#  SPT Coop - tableau de bord de la sauvegarde partagee (depot GitHub)
+﻿# =====================================================================
+#  SPT Coop v3 - tableau de bord de la sauvegarde partagée (dépôt GitHub)
 #
-#  Menu  : etat de la save, qui heberge, jouer / rejoindre / restaurer
-#  Host  : heberger (solo ou coop), sauvegarde auto toutes les 3 min
-#  Join  : rejoindre la partie de l'hote
-#  Setup : preparation (utilise par l'installateur)
+#  Menu  : état de la save, qui héberge, jouer / rejoindre / mods / réglages
+#  Host  : héberger (solo ou coop), sauvegarde auto toutes les 3 min
+#  Join  : rejoindre la partie de l'hôte
+#  Setup : préparation (utilisé par l'installateur)
 #  Sync  : synchronise une fois et quitte
 #
-#  Synchro "a 3 versions" pour chaque fichier (profil, reglage de mod) :
-#    ce PC  /  GitHub  /  base = derniere version synchronisee sur ce PC
-#    - un seul cote a change  -> applique automatiquement
-#    - les deux ont change    -> CONFLIT : on demande quelle version garder
+#  Synchro "à 3 versions" pour chaque fichier (profil, réglage de mod) :
+#    ce PC  /  GitHub  /  base = dernière version synchronisée sur ce PC
+#    - un seul côté a changé  -> appliqué automatiquement
+#    - les deux ont changé    -> CONFLIT : on demande quelle version garder
 #  Rien n'est perdu : backups locaux + historique GitHub.
 # =====================================================================
 param(
@@ -21,85 +21,63 @@ param(
 $ErrorActionPreference = 'Continue'
 $ProgressPreference    = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-try { $Host.UI.RawUI.WindowTitle = 'SPT Coop' } catch {}
 
 $Repo            = Split-Path $PSScriptRoot -Parent
 $LocalDir        = Join-Path $env:LOCALAPPDATA 'SPT-Coop'
 $LocalCfg        = Join-Path $LocalDir 'config.json'
 $AutosaveMinutes = 3
-$StaleMinutes    = 15     # sans signe de vie de l'hote depuis 15 min -> on peut reprendre la main
-$ServerSaveSec   = 65     # SPT ecrit les profils sur le disque toutes les 60 s
+$StaleMinutes    = 15     # sans signe de vie de l'hôte depuis 15 min -> on peut reprendre la main
+$ServerSaveSec   = 65     # SPT écrit les profils sur le disque toutes les 60 s
+$Interactive     = ($Mode -eq 'Menu' -or $Mode -eq 'Host' -or $Mode -eq 'Join')
 
-# ---------------------------------------------------------------------
-#  Affichage
-# ---------------------------------------------------------------------
-function W([string]$t = '', [string]$c = 'Gray', [switch]$NoNewline) { Write-Host $t -ForegroundColor $c -NoNewline:$NoNewline }
-function Rule { W ('  ' + ('=' * 66)) DarkCyan }
-function Thin { W ('  ' + ('-' * 66)) DarkGray }
-function Label([string]$l) { W ('  ' + $l.PadRight(13)) DarkGray -NoNewline }
-function Header([string]$sub) {
-  Clear-Host
-  W ''
-  Rule
-  W '    S P T   C O O P    ' Cyan -NoNewline; W $sub White
-  W "    joueur : $Me" DarkGray
-  Rule
-  W ''
-}
-function Pause-Enter([string]$t = 'Appuie sur Entree pour continuer') { W ''; Read-Host "  $t" | Out-Null }
-function Stop-WithMessage([string]$t) { W ''; W "  [X] $t" Red; Pause-Enter 'Appuie sur Entree pour fermer'; exit 1 }
-function Ago($dt) {
-  if (-not $dt) { return 'jamais' }
-  $m = [int][Math]::Floor(((Get-Date) - $dt).TotalMinutes)
-  if ($m -lt 1) { return 'a l''instant' }
-  if ($m -lt 60) { return "il y a $m min" }
-  if ($m -lt 1440) { return "il y a $([int][Math]::Floor($m / 60)) h" }
-  return "il y a $([int][Math]::Floor($m / 1440)) j"
-}
-function Read-KeyTimeout([int]$seconds) {
-  $end = (Get-Date).AddSeconds($seconds)
-  while ((Get-Date) -lt $end) {
-    try { if ([Console]::KeyAvailable) { return ([Console]::ReadKey($true).KeyChar.ToString().ToUpper()) } } catch { return (Read-Host '  Ton choix').Trim().ToUpper() }
-    Start-Sleep -Milliseconds 150
-  }
-  return $null
-}
-function Fmt-Xp($x) { ([string]([int64]$x)) -replace '(?<=\d)(?=(\d{3})+$)', ' ' }
+. (Join-Path $PSScriptRoot 'lib\Ui.ps1')
+
 function Write-Utf8([string]$path, [string]$text) { [IO.File]::WriteAllText($path, $text, (New-Object Text.UTF8Encoding $false)) }
+function Stop-WithMessage([string]$t) {
+  Write-Host ''; Write-Host "  [X] $t" -ForegroundColor Red
+  if ($Interactive) { Write-Host ''; Read-Host '  Entree / Enter' | Out-Null }
+  exit 1
+}
 
 # ---------------------------------------------------------------------
-#  Configuration locale
+#  Configuration locale (propre à chaque joueur)
 # ---------------------------------------------------------------------
-if (-not (Test-Path $LocalCfg)) { $Me = '?'; Stop-WithMessage "Configuration locale absente ($LocalCfg). Relance le script d'installation." }
-$Cfg     = Get-Content $LocalCfg -Raw | ConvertFrom-Json
-$Me      = [string]$Cfg.Name
-$Spt     = [string]$Cfg.SptRoot
+if (-not (Test-Path $LocalCfg)) { Stop-WithMessage "Configuration locale absente ($LocalCfg). Relance le script d'installation." }
+$Cfg = Get-Content $LocalCfg -Raw | ConvertFrom-Json
+$Me  = [string]$Cfg.Name; $script:Me = $Me
+$Spt = [string]$Cfg.SptRoot
+if ($Cfg.PSObject.Properties['Lang'] -and $Cfg.Lang) { $script:Lang = [string]$Cfg.Lang }
+else { $script:Lang = $(if ((Get-Culture).TwoLetterISOLanguageName -eq 'fr') { 'fr' } else { 'en' }) }
+function Save-Cfg {
+  if ($Cfg.PSObject.Properties['Lang']) { $Cfg.Lang = $script:Lang } else { $Cfg | Add-Member -NotePropertyName Lang -NotePropertyValue $script:Lang }
+  Write-Utf8 $LocalCfg (ConvertTo-Json $Cfg)
+}
+
 $Rt      = Join-Path $Spt 'SPT_Runtime'
 $User    = Join-Path $Rt 'user'
 $Save    = Join-Path $Repo 'save'
-$Work    = Join-Path $Spt '_coop-local'       # sur le meme disque que SPT (pas sur C:)
+$Work    = Join-Path $Spt '_coop-local'       # sur le même disque que SPT
 $Base    = Join-Path $Work 'base'
 $Backups = Join-Path $Work 'backups'
 foreach ($d in @($Work, $Base, $Backups)) { [IO.Directory]::CreateDirectory($d) | Out-Null }
-$Port = 6969
-try { $Port = [int](Get-Content (Join-Path $Repo 'coop.json') -Raw | ConvertFrom-Json).port } catch {}
+$Port = 6969; $SptVersion = '4.1.6'
+try { $c0 = Get-Content (Join-Path $Repo 'coop.json') -Raw | ConvertFrom-Json; $Port = [int]$c0.port; $SptVersion = [string]$c0.sptVersion } catch {}
 
 # ---------------------------------------------------------------------
-#  Git
+#  Git (chemin exact de git.exe : aucune fonction ne doit s'appeler elle-même)
 # ---------------------------------------------------------------------
-# Chemin exact de git.exe : les fonctions ci-dessous ne doivent JAMAIS s'appeler elles-memes.
 $GitExe = Get-Command git.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source
 if (-not $GitExe) {
   foreach ($d in @("$env:ProgramFiles\Git\cmd", "${env:ProgramFiles(x86)}\Git\cmd", "$env:LOCALAPPDATA\Programs\Git\cmd")) {
     if (Test-Path (Join-Path $d 'git.exe')) { $GitExe = Join-Path $d 'git.exe'; break }
   }
 }
-if (-not $GitExe) { Stop-WithMessage 'Git est introuvable. Relance le script d''installation.' }
+if (-not $GitExe) { Stop-WithMessage 'Git introuvable / Git not found. Relance l''installateur.' }
 
 function Git { $out = & $GitExe -C $Repo @args 2>&1 | Out-String; $script:GitOut = $out; return ($LASTEXITCODE -eq 0) }
 function GitOut { $o = & $GitExe -C $Repo @args 2>$null; if ($LASTEXITCODE -eq 0) { $o } }
 function Repo-Refresh {
-  # Le depot local n'est qu'un miroir de GitHub : les vraies donnees locales sont dans SPT.
+  # Le dépôt local n'est qu'un miroir de GitHub : les vraies données locales sont dans SPT.
   if (-not (Git fetch -q origin)) { $script:Online = $false; return $false }
   $script:Online = $true
   Git reset -q --hard origin/main | Out-Null
@@ -117,7 +95,7 @@ function Commit-Push([string]$msg) {
 function Literal([string]$key) { ':(literal)save/' + ($key -replace '\\', '/') }
 
 # ---------------------------------------------------------------------
-#  Fichiers synchronises (jamais : credentials, certificats, cle API Fika)
+#  Fichiers synchronisés (jamais : credentials, certificats, clé API Fika)
 # ---------------------------------------------------------------------
 $SyncFiles = @(
   'mods\QuestingBots\config.json',
@@ -170,9 +148,9 @@ function Get-SyncPlan {
   foreach ($k in @($all.Keys)) {
     $l = Get-Hash $User $k; $r = Get-Hash $Save $k; $b = Get-Hash $Base $k
     if ($l -eq $r) { continue }
-    if ($l -eq $b) { $plan.Pull += $k; continue }        # seul GitHub a change
-    if ($r -eq $b) { $plan.Push += $k; continue }        # seul ce PC a change
-    $plan.Conflicts += $k                                 # les deux ont change
+    if ($l -eq $b) { $plan.Pull += $k; continue }        # seul GitHub a changé
+    if ($r -eq $b) { $plan.Push += $k; continue }        # seul ce PC a changé
+    $plan.Conflicts += $k                                 # les deux ont changé
   }
   return $plan
 }
@@ -188,7 +166,7 @@ function Get-ProfileInfo([string]$path) {
 }
 
 # ---------------------------------------------------------------------
-#  Verrou d'hebergement + adresses Tailscale
+#  Verrou d'hébergement + adresses Tailscale
 # ---------------------------------------------------------------------
 $LockFile  = Join-Path $Repo 'host.lock'
 $HostsFile = Join-Path $Repo 'hosts.json'
@@ -223,7 +201,6 @@ function Test-Tcp([string]$ip, [int]$port, [int]$ms = 1500) {
   $c = New-Object Net.Sockets.TcpClient
   try { return ($c.ConnectAsync($ip, $port).Wait($ms) -and $c.Connected) } catch { return $false } finally { $c.Close() }
 }
-
 function Update-LauncherServers {
   $dir  = Join-Path $User 'Launcher'
   $file = Join-Path $dir 'LauncherSettings.json'
@@ -242,8 +219,7 @@ function Update-LauncherServers {
   if ($s.PSObject.Properties['Servers']) { $s.Servers = $keep } else { $s | Add-Member -NotePropertyName Servers -NotePropertyValue $keep }
   Write-Utf8 $file (ConvertTo-Json $s -Depth 10)
 }
-
-# Fika annonce cette adresse quand on cree un raid (adresse Tailscale = joignable par les potes)
+# Fika annonce cette adresse quand on crée un raid (adresse Tailscale = joignable par les potes)
 function Set-FikaForceIp($ip) {
   if (-not $ip) { return }
   $dir = Join-Path $Spt 'BepInEx\config'
@@ -259,101 +235,21 @@ function Set-FikaForceIp($ip) {
   }
 }
 
-# ---------------------------------------------------------------------
-#  Mods : installe ce que coop.json demande
-# ---------------------------------------------------------------------
-function Ensure-Mods {
-  $coop = Get-Content (Join-Path $Repo 'coop.json') -Raw | ConvertFrom-Json
-  $state = Join-Path $LocalDir 'mods-installes.json'
-  $done = @()
-  if (Test-Path $state) {
-    # PowerShell 5.1 renvoie un tableau JSON comme UN objet : on l'aplatit (et on ne garde que les adresses)
-    try { $done = @((Get-Content $state -Raw | ConvertFrom-Json) | ForEach-Object { $_ } | ForEach-Object { if ($_ -is [string]) { $_ } elseif ($_.value) { $_.value } } | ForEach-Object { [string]$_ } | Select-Object -Unique) } catch { $done = @() }
-  }
-  $todo = @($coop.mods | Where-Object { $done -notcontains $_.url })
-  if ($todo.Count -eq 0) { return }
-  W '  Mise a jour des mods...' Cyan
-  $7z = @("$env:ProgramFiles\7-Zip\7z.exe", "${env:ProgramFiles(x86)}\7-Zip\7z.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
-  if (-not $7z) {
-    W '  Installation de 7-Zip...'
-    winget install --id 7zip.7zip -e --source winget --accept-package-agreements --accept-source-agreements --silent --disable-interactivity | Out-Null
-    $7z = "$env:ProgramFiles\7-Zip\7z.exe"
-    if (-not (Test-Path $7z)) { Stop-WithMessage '7-Zip est necessaire. Installe-le depuis https://www.7-zip.org puis relance.' }
-  }
-  $dl = Join-Path $Work 'telechargements'; [IO.Directory]::CreateDirectory($dl) | Out-Null
-  foreach ($m in $todo) {
-    $f = Join-Path $dl ([IO.Path]::GetFileName($m.url))
-    W "    $($m.name) $($m.version)..." -NoNewline
-    try { Invoke-WebRequest -UseBasicParsing $m.url -OutFile $f } catch { Stop-WithMessage "Telechargement impossible : $($m.url)" }
-    & $7z x $f "-o$Spt" -y -bso0 -bsp0 | Out-Null
-    if ($LASTEXITCODE -gt 1) { Stop-WithMessage "Extraction impossible : $($m.name)" }
-    W ' OK' Green
-    $done = @($done) + [string]$m.url
-    Write-Utf8 $state (ConvertTo-Json -InputObject ([string[]]$done))
-  }
-  # l'archive d'un mod contient ses reglages par defaut : on remet nos reglages partages
-  foreach ($k in (Get-Keys $Base)) { if ($k -notlike 'profiles\*') { Copy-Key $Base $User $k } }
-}
+. (Join-Path $PSScriptRoot 'lib\Mods.ps1')
+. (Join-Path $PSScriptRoot 'lib\Svm.ps1')
 
 # ---------------------------------------------------------------------
 #  Synchronisation
-#   Policy : Ask (demande si conflit) | Auto (laisse les conflits de cote)
-#            LocalWins (l'hote fait foi) | RemoteWins (1re installation)
+#   Policy : Ask (demande si conflit) | Auto (laisse les conflits de côté)
+#            LocalWins (l'hôte fait foi) | RemoteWins (1re installation)
 #   Lock   : '' | take | keep | release
 # ---------------------------------------------------------------------
-$script:SyncState = 'jamais'; $script:SyncTime = $null; $script:SyncLeft = @(); $script:LastOk = $null; $script:ForceFrom = $null
+$script:SyncState = 'never'; $script:SyncTime = $null; $script:SyncLeft = @(); $script:LastOk = $null; $script:ForceFrom = $null
 
 function Set-SyncResult([string]$state, $left = @()) {
   $script:SyncState = $state; $script:SyncLeft = @($left); $script:SyncTime = Get-Date
   if ($state -eq 'ok') { $script:LastOk = Get-Date }
   return $state
-}
-
-function Resolve-Conflicts($keys) {
-  $res = [pscustomobject]@{ Pull = @(); Push = @() }
-  $i = 0
-  foreach ($k in $keys) {
-    $i++
-    $isProfile = $k -like 'profiles\*'
-    $lp = Join-Path $User $k; $rp = Join-Path $Save $k
-    $li = if ($isProfile) { Get-ProfileInfo $lp } else { $null }
-    $ri = if ($isProfile) { Get-ProfileInfo $rp } else { $null }
-    $gl = @(GitOut log -1 '--format=%an|%cd' '--date=format:%d/%m %H:%M' -- (Literal $k))
-    $rWho = ''; $rWhen = ''
-    if ($gl.Count -gt 0 -and $gl[0]) { $rWho, $rWhen = ([string]$gl[0]) -split '\|', 2 }
-    $lWhen = if (Test-Path -LiteralPath $lp) { (Get-Item -LiteralPath $lp).LastWriteTime.ToString('dd/MM HH:mm') } else { '' }
-
-    Header "CONFLIT DE SAUVEGARDE   ($i/$(@($keys).Count))"
-    if ($isProfile) {
-      $nick = if ($ri -and $ri.Nick) { $ri.Nick } elseif ($li) { $li.Nick } else { $k }
-      W "  Le profil " -NoNewline; W $nick White -NoNewline; W " a ete modifie a DEUX endroits en meme temps."
-    } else {
-      W "  Le reglage " -NoNewline; W $k White -NoNewline; W " a ete modifie a DEUX endroits."
-    }
-    W ''
-    foreach ($side in @(@{ N = '1'; T = 'Version GitHub  '; I = $ri; P = $rp; When = $rWhen; Who = $rWho },
-                        @{ N = '2'; T = 'Version de ce PC'; I = $li; P = $lp; When = $lWhen; Who = $Me })) {
-      W "   [$($side.N)] $($side.T)   " White -NoNewline
-      if (-not (Test-Path -LiteralPath $side.P)) { W 'fichier supprime' DarkYellow; continue }
-      if ($side.I) { W ("niv. {0,-3} {1,10} xp" -f $side.I.Level, (Fmt-Xp $side.I.Xp)) Cyan -NoNewline; W '   ' -NoNewline }
-      W "$($side.When)" Gray -NoNewline
-      if ($side.Who) { W "  ($($side.Who))" DarkGray } else { W '' }
-    }
-    $def = '1'
-    if ($isProfile -and $li -and $ri -and $li.Xp -gt $ri.Xp) { $def = '2' }
-    W ''
-    if ($isProfile -and $li -and $ri -and $li.Xp -ne $ri.Xp) { W "  Conseil : [$def], c'est la plus avancee." Green }
-    W '  L''autre version reste dans les backups et l''historique : rien n''est perdu.' DarkGray
-    W ''
-    do {
-      $a = Read-Host "  Garder quelle version ? 1 ou 2  (Entree = $def, A = annuler)"
-      if ([string]::IsNullOrWhiteSpace($a)) { $a = $def }
-      $a = $a.Trim().ToUpper()
-    } until (@('1', '2', 'A') -contains $a)
-    if ($a -eq 'A') { return $null }
-    if ($a -eq '1') { $res.Pull += $k } else { $res.Push += $k }
-  }
-  return $res
 }
 
 function Invoke-Sync([string]$Policy = 'Auto', [string]$Lock = '', [string]$Msg = 'synchro') {
@@ -365,7 +261,12 @@ function Invoke-Sync([string]$Policy = 'Auto', [string]$Lock = '', [string]$Msg 
     $plan = Get-SyncPlan
     $pull = @($plan.Pull); $push = @($plan.Push); $conf = @($plan.Conflicts); $left = @()
     switch ($Policy) {
-      'LocalWins'  { $push = @($push + $pull + $conf); $pull = @() }
+      'LocalWins'  {
+        # l'hôte fait foi pour ce qu'il a modifié ; ce que les autres ont changé (et pas lui) est récupéré,
+        # sauf les profils pendant que son serveur tourne (le serveur les écraserait) : laissés pour plus tard
+        $push = @($push + $conf)
+        if ($serverUp) { $left = @($pull | Where-Object { $_ -like 'profiles\*' }); $pull = @($pull | Where-Object { $_ -notlike 'profiles\*' }) }
+      }
       'RemoteWins' { $pull = @($pull + $push + $conf); $push = @() }
       'Ask'        {
         if ($conf.Count -gt 0) {
@@ -379,8 +280,10 @@ function Invoke-Sync([string]$Policy = 'Auto', [string]$Lock = '', [string]$Msg 
       }
       default      { $left = $conf }
     }
-    # jamais ecrire dans les profils pendant qu'un serveur SPT tourne (il les ecraserait)
-    if ($pull.Count -gt 0 -and $serverUp -and $Policy -ne 'LocalWins') { $left = @($left + $pull); $pull = @() }
+    # jamais écrire dans les profils pendant qu'un serveur SPT tourne (il les écraserait)
+    if ($serverUp -and $Policy -ne 'LocalWins') {
+      $left = @($left + @($pull | Where-Object { $_ -like 'profiles\*' })); $pull = @($pull | Where-Object { $_ -notlike 'profiles\*' })
+    }
 
     Backup-Local $pull
     foreach ($k in $pull) { Copy-Key $Save $User $k }
@@ -397,134 +300,223 @@ function Invoke-Sync([string]$Policy = 'Auto', [string]$Lock = '', [string]$Msg 
       return (Set-SyncResult 'ok')
     }
     if ($r -eq 'offline') { return (Set-SyncResult 'offline') }
-    # 'rejected' : quelqu'un a envoye entre-temps -> on recommence
+    # 'rejected' : quelqu'un a envoyé entre-temps -> on recommence
   }
   return (Set-SyncResult 'offline')
 }
 
 # ---------------------------------------------------------------------
-#  Ecrans
+#  Conflit : choisir la version à garder
 # ---------------------------------------------------------------------
-function Show-SaveLine {
-  Label 'SAUVEGARDE'
-  switch ($script:SyncState) {
-    'ok'        { W '[OK] A JOUR' Green -NoNewline; W '   ce PC = GitHub' DarkGray }
-    'conflict'  { W "[!!] CONFLIT sur $($script:SyncLeft.Count) fichier(s)" Red -NoNewline; W '   -> touche 3 pour choisir' Yellow }
-    'offline'   { W '[??] GitHub injoignable (Internet ?)' Yellow -NoNewline; W '   nouvel essai automatique' DarkGray }
-    'server'    { W '[..] un serveur SPT tourne sur ce PC' Yellow -NoNewline; W '   synchro a sa fermeture' DarkGray }
-    'cancelled' { W '[!!] conflit non regle' Red -NoNewline; W '   -> touche 3' Yellow }
-    default     { W "[..] $($script:SyncState)" Yellow }
+function Resolve-Conflicts($keys) {
+  $res = [pscustomobject]@{ Pull = @(); Push = @() }
+  $i = 0; $n = @($keys).Count
+  foreach ($k in $keys) {
+    $i++
+    $isProfile = $k -like 'profiles\*'
+    $lp = Join-Path $User $k; $rp = Join-Path $Save $k
+    $li = if ($isProfile) { Get-ProfileInfo $lp } else { $null }
+    $ri = if ($isProfile) { Get-ProfileInfo $rp } else { $null }
+    $gl = @(GitOut log -1 '--format=%an|%cd' '--date=format:%d/%m %H:%M' -- (Literal $k))
+    $rWho = ''; $rWhen = ''
+    if ($gl.Count -gt 0 -and $gl[0]) { $rWho, $rWhen = ([string]$gl[0]) -split '\|', 2; $rWho = $rWho -replace '^\[|\].*$', '' }
+    $lWhen = if (Test-Path -LiteralPath $lp) { (Get-Item -LiteralPath $lp).LastWriteTime.ToString('dd/MM HH:mm') } else { '' }
+    $def = '1'
+    if ($isProfile -and $li -and $ri -and $li.Xp -gt $ri.Xp) { $def = '2' }
+
+    Page ((T 'Conflit de sauvegarde  ({0}/{1})' 'Save conflict  ({0}/{1})') -f $i, $n) 'conflict'
+    $what = if ($isProfile) { if ($ri -and $ri.Nick) { $ri.Nick } elseif ($li) { $li.Nick } else { $k } } else { $k }
+    Ln ((T '~White~{0}~Gray~ a été modifié à DEUX endroits en même temps.' '~White~{0}~Gray~ was changed in TWO places at the same time.') -f $what)
+    Ln
+    foreach ($side in @(@{ N = '1'; T = (T 'Version GitHub' 'GitHub version'); I = $ri; P = $rp; When = $rWhen; Who = $rWho },
+                        @{ N = '2'; T = (T 'Version de ce PC' 'This PC version'); I = $li; P = $lp; When = $lWhen; Who = $Me })) {
+      $rec = ($side.N -eq $def -and $isProfile -and $li -and $ri -and $li.Xp -ne $ri.Xp)
+      Box-Top "$($side.N)  $($side.T)" $(if ($rec) { 'Green' } else { 'DarkCyan' }) $(if ($rec) { Badge (T 'LA PLUS AVANCÉE' 'MOST PROGRESS') 'Black' 'Green' } else { '' })
+      if (-not (Test-Path -LiteralPath $side.P)) { Box-Ln ('~DarkYellow~' + (T 'fichier supprimé' 'file deleted')) }
+      else {
+        if ($side.I) { Box-Ln ("~DarkGray~$(T 'niveau' 'level') ~White~$(Pad ([string]$side.I.Level) 4)" + (Bar $side.I.Level 79 20) + "  ~Cyan~$(Fmt-Num $side.I.Xp) xp") }
+        Box-Ln ("~DarkGray~$(T 'modifié le' 'changed on') ~Gray~$($side.When)" + $(if ($side.Who) { "  ~DarkGray~($(T 'par' 'by') $($side.Who))" } else { '' }))
+      }
+      Box-Bot $(if ($rec) { 'Green' } else { 'DarkCyan' })
+    }
+    Ln ('~DarkGray~' + (T "L'autre version reste dans les backups et l'historique : rien n'est perdu." 'The other version stays in backups and history: nothing is lost.'))
+    Ln
+    Ln ("$(KeyCap '1') $(T 'garder GitHub' 'keep GitHub')    $(KeyCap '2') $(T 'garder ce PC' 'keep this PC')    $(KeyCap (T 'Entrée' 'Enter')) = $def    $(KeyCap (T 'Échap' 'Esc')) $(T 'annuler' 'cancel')")
+    Screen-End
+    $a = $null
+    while (-not $a) {
+      switch (Read-Key) { '1' { $a = '1' } '2' { $a = '2' } 'ENTER' { $a = $def } 'ESC' { $a = 'A' } }
+    }
+    Screen-Reset
+    if ($a -eq 'A') { return $null }
+    if ($a -eq '1') { $res.Pull += $k } else { $res.Push += $k }
   }
-  $last = @(GitOut log -1 '--format=%an, le %cd' '--date=format:%d/%m a %H:%M' -- save)
-  Label ''; W ("verifie " + (Ago $script:SyncTime) + $(if ($last.Count -gt 0 -and $last[0]) { "   |   dernier envoi : $($last[0])" } else { '' })) DarkGray
+  return $res
 }
 
+# ---------------------------------------------------------------------
+#  Tableau de bord
+# ---------------------------------------------------------------------
+function MenuItem([string]$k, [string]$label, [switch]$Off, [int]$w = 30) {
+  if ($Off) { return "$(KeyCap $k -Off) ~DarkGray~$(Pad $label $w)" }
+  return "$(KeyCap $k) ~White~$(Pad $label $w)"
+}
 function Show-Dashboard {
-  Header 'tableau de bord'
-  Show-SaveLine
-  W ''
-  Label 'HOTE'
-  $l = Get-Lock
   $script:OtherHost = $null
-  if (-not $l) { W 'personne n''heberge en ce moment' Gray }
-  elseif ($l.host -eq $Me) { W 'TOI' Green }
+  $l = Get-Lock
+  $ip = Get-MyIp
+  $rates = Get-Rates
+  $mods = @(); try { $mods = @(Get-Mods (Read-Coop)) } catch {}
+  $pending = @((Get-ModWork).Ops).Count
+
+  Screen-Begin 'dash'
+  Logo ((T 'sauvegarde partagée  SPT {0}' 'shared save  SPT {0}') -f $SptVersion) "~DarkGray~$(T 'joueur' 'player') ~White~$Me"
+  Ln
+
+  # --- sauvegarde ---
+  $badge = switch ($script:SyncState) {
+    'ok'        { Badge (T 'À JOUR' 'UP TO DATE') 'White' 'DarkGreen' }
+    'conflict'  { Badge (T 'CONFLIT' 'CONFLICT') 'White' 'DarkRed' }
+    'cancelled' { Badge (T 'CONFLIT' 'CONFLICT') 'White' 'DarkRed' }
+    'offline'   { Badge (T 'HORS LIGNE' 'OFFLINE') 'Black' 'DarkYellow' }
+    'server'    { Badge (T 'SERVEUR OUVERT' 'SERVER OPEN') 'Black' 'DarkYellow' }
+    default     { Badge '...' 'Black' 'DarkGray' }
+  }
+  Box-Top (T 'SAUVEGARDE' 'SAVE') 'DarkCyan' $badge
+  switch ($script:SyncState) {
+    'ok'        { Box-Ln ("~Green~$($script:Ok) ~Gray~$(T 'ce PC = GitHub' 'this PC = GitHub')   ~DarkGray~$(T 'vérifié' 'checked') $(Ago $script:SyncTime)") }
+    'offline'   { Box-Ln ("~Yellow~! ~Gray~$(T 'GitHub injoignable (Internet ?)' 'GitHub unreachable (Internet?)')   ~DarkGray~$(T 'nouvel essai auto' 'auto retry')") }
+    'server'    { Box-Ln ("~Yellow~! ~Gray~$(T 'un serveur SPT tourne sur ce PC' 'an SPT server is running on this PC')   ~DarkGray~$(T 'synchro à sa fermeture' 'sync when it closes')") }
+    'never'     { Box-Ln ('~DarkGray~...') }
+    default     { Box-Ln ("~Red~! ~White~" + ((T '{0} fichier(s) modifié(s) des deux côtés' '{0} file(s) changed on both sides') -f [Math]::Max(1, $script:SyncLeft.Count)) + "   ~Yellow~$(T 'touche 3 pour choisir' 'press 3 to choose')") }
+  }
+  $last = @(GitOut log -1 '--format=%an|%cd' '--date=format:%d/%m %H:%M' -- save)
+  if ($last.Count -and $last[0]) { $p = ([string]$last[0]) -split '\|', 2; Box-Ln ("~DarkGray~$(T 'dernier envoi' 'last upload') ~Gray~$($p[0])  ~DarkGray~$($p[1])") }
+  Box-Bot
+  # --- partie ---
+  if (-not $l) { $hb = Badge (T 'LIBRE' 'FREE') 'Black' 'DarkGray' }
+  elseif ($l.host -eq $Me) { $hb = Badge (T 'TOI' 'YOU') 'White' 'DarkGreen' }
+  elseif (Lock-IsFresh $l) { $hb = Badge (T 'EN COURS' 'LIVE') 'White' 'DarkGreen' } else { $hb = Badge (T 'SILENCE' 'SILENT') 'Black' 'DarkYellow' }
+  Box-Top (T 'PARTIE' 'GAME') 'DarkCyan' $hb
+  if (-not $l) { Box-Ln ("~Gray~$(T "Personne n'héberge : lance la partie avec" 'Nobody is hosting: start the game with') ~White~1") }
+  elseif ($l.host -eq $Me) { Box-Ln ("~Green~$(T 'Tu héberges' 'You are hosting')") }
   else {
     $seen = Lock-Seen $l
     if (Lock-IsFresh $l) {
       $script:OtherHost = $l.host
-      W "$($l.host) heberge" Green -NoNewline; W "   (signe de vie $(Ago $seen))" DarkGray
-      $ip = (Get-Hosts).($l.host)
-      Label ''
-      if (Test-Tcp $ip $Port) { W "serveur de $($l.host) joignable" Green } else { W "serveur de $($l.host) pas encore joignable (il demarre ?)" Yellow }
+      $up = Test-Tcp ((Get-Hosts).($l.host)) $Port
+      Box-Ln ("~White~$($l.host) ~Gray~$(T 'héberge' 'is hosting')   " + $(if ($up) { "~Green~$($script:Dot) $(T 'serveur joignable' 'server reachable')" } else { "~Yellow~$($script:Dot) $(T 'serveur pas encore joignable' 'server not reachable yet')" }) + "   ~DarkGray~$(T 'signe de vie' 'heartbeat') $(Ago $seen)")
     } else {
-      W "$($l.host) ne donne plus signe de vie depuis $(Ago $seen)" Yellow
-      Label ''; W '(PC eteint ou plante ?) -> tu peux reprendre la main avec 1' DarkGray
+      Box-Ln ("~Yellow~$($l.host) ~Gray~" + ((T 'ne donne plus signe de vie depuis {0}' 'silent since {0}') -f (Ago $seen)))
+      Box-Ln ("~DarkGray~$(T '(PC éteint ou planté ?) tu peux reprendre la main avec' '(PC off or crashed?) you can take over with') ~White~1")
     }
   }
-  W ''
-  Label 'JOUEURS'
+  Box-Bot
+  # --- joueurs ---
   $profiles = @(Get-ChildItem -LiteralPath (Join-Path $Save 'profiles') -File -Filter *.json -ErrorAction SilentlyContinue)
-  if ($profiles.Count -eq 0) { W 'aucun profil pour l''instant' Gray }
-  $first = $true
-  foreach ($p in $profiles) {
-    $i = Get-ProfileInfo $p.FullName
-    if (-not $first) { Label '' }; $first = $false
-    W ("{0,-18}" -f $i.Nick) White -NoNewline; W ("niv. {0,-3}  {1,10} xp" -f $i.Level, (Fmt-Xp $i.Xp)) Cyan
+  Box-Top (T 'JOUEURS' 'PLAYERS') 'DarkCyan' "~DarkGray~$($profiles.Count)"
+  if (-not $profiles.Count) { Box-Ln ("~DarkGray~$(T "aucun profil pour l'instant" 'no profile yet')") }
+  foreach ($pi in @($profiles | ForEach-Object { Get-ProfileInfo $_.FullName } | Sort-Object Xp -Descending)) {
+    if (-not $pi.Nick) { continue }
+    Box-Ln ("~White~$(Pad $pi.Nick 16) ~DarkGray~$(T 'niv.' 'lvl') ~White~$(Pad ([string]$pi.Level) 3) " + (Bar $pi.Level 79 22) + "  ~Cyan~$((Fmt-Num $pi.Xp).PadLeft(10)) xp")
   }
-  W ''
-  Label 'RESEAU'
-  $ip = Get-MyIp
-  if ($ip) { W "Tailscale connecte ($ip)" Green } else { W 'Tailscale deconnecte : ouvre Tailscale (icone pres de l''horloge)' Yellow }
-  W ''
-  Thin
-  W '   [1] ' Cyan -NoNewline; W 'JOUER ' White -NoNewline; W '- heberger la partie (solo, ou les potes te rejoignent)'
-  if ($script:OtherHost) { W '   [2] ' Cyan -NoNewline; W 'REJOINDRE ' White -NoNewline; W "la partie de $($script:OtherHost)" }
-  else { W '   [2] REJOINDRE (personne n''heberge)' DarkGray }
-  W '   [3] ' Cyan -NoNewline; W 'SYNCHRONISER ' White -NoNewline; W 'maintenant / regler un conflit'
-  W '   [4] ' Cyan -NoNewline; W 'HISTORIQUE ' White -NoNewline; W '- revenir a une ancienne sauvegarde'
-  W '   [Q] ' Cyan -NoNewline; W 'Quitter'
-  Thin
-  W '   (mise a jour automatique toutes les minutes)' DarkGray
+  Box-Bot
+  # --- groupe ---
+  Box-Top (T 'GROUPE' 'GROUP') 'DarkCyan'
+  $xpTxt = if ($rates.Ok) { "~DarkGray~XP ~White~$(Fmt-Mult $rates.Xp)   ~DarkGray~$(T 'compétences' 'skills') ~White~$(Fmt-Mult $rates.Skill)" } else { "~DarkGray~XP ~White~x1" }
+  $mTxt = "~DarkGray~mods ~White~$(@($mods | Where-Object { $_.enabled }).Count) " + $(if ($pending) { "~Yellow~(+$pending)" } else { "~Green~$($script:Ok)" })
+  $tTxt = if ($ip) { "~DarkGray~Tailscale ~Green~$($script:Dot) $ip" } else { "~DarkGray~Tailscale ~Red~$($script:Dot) $(T 'déconnecté' 'disconnected')" }
+  Box-Ln "$xpTxt   $mTxt   $tTxt"
+  Box-Bot
+  Ln
+  # --- menu ---
+  $joinLbl = if ($script:OtherHost) { (T 'Rejoindre {0}' 'Join {0}') -f $script:OtherHost } else { T 'Rejoindre' 'Join' }
+  Ln ((MenuItem '1' (T 'Jouer / héberger' 'Play / host')) + '  ' + (MenuItem '2' $joinLbl -Off:(-not $script:OtherHost)))
+  Ln ((MenuItem '3' (T 'Synchroniser' 'Sync now')) + '  ' + (MenuItem '4' (T 'Mods' 'Mods')))
+  Ln ((MenuItem '5' (T 'Réglages (XP, langue)' 'Settings (XP, language)')) + '  ' + (MenuItem '6' (T 'Historique' 'History')))
+  Ln ((MenuItem 'Q' (T 'Quitter' 'Quit')) + '  ' + "~DarkGray~$(T 'actualisation auto chaque minute' 'auto refresh every minute')")
+  Screen-End
 }
 
 function Start-Launcher {
   if (-not (Get-Process SPT.Launcher -ErrorAction SilentlyContinue)) { Start-Process (Join-Path $Rt 'SPT.Launcher.exe') -WorkingDirectory $Rt }
 }
+function Apply-Mods {
+  $r = Sync-Mods
+  if ($r -eq 'busy') { return $true }   # jeu/serveur ouvert : on reessaiera plus tard
+  return ($r -eq 'ok')
+}
 
+# ---------------------------------------------------------------------
+#  Rejoindre
+# ---------------------------------------------------------------------
 function Run-Join {
-  Header 'REJOINDRE'
+  Page (T 'Rejoindre' 'Join') 'join'
+  Ln ('~DarkGray~' + (T 'Vérification...' 'Checking...')); Screen-End
   Repo-Refresh | Out-Null
   $l = Get-Lock
-  if (-not $l -or $l.host -eq $Me -or -not (Lock-IsFresh $l)) { W '  Personne n''heberge en ce moment. Choisis 1 pour heberger (meme pour jouer seul).' Yellow; Pause-Enter; return }
-  Ensure-Mods
+  if (-not $l -or $l.host -eq $Me -or -not (Lock-IsFresh $l)) {
+    Page (T 'Rejoindre' 'Join') 'join'
+    Ln ('~Yellow~' + (T "Personne n'héberge en ce moment. Choisis 1 pour héberger (même pour jouer seul)." 'Nobody is hosting right now. Press 1 to host (even to play solo).'))
+    Done-Key; return
+  }
+  Apply-Mods | Out-Null
   Update-LauncherServers
   Set-FikaForceIp (Get-MyIp)
   $ip = (Get-Hosts).($l.host)
-  if (Test-Tcp $ip $Port 3000) { W "  [OK] Le serveur de $($l.host) repond." Green }
-  else { W "  [..] Le serveur de $($l.host) ne repond pas encore (il demarre peut-etre)." Yellow }
+  $up = Test-Tcp $ip $Port 3000
   Start-Launcher
-  W ''
-  W "  Dans le launcher : choisis " -NoNewline; W "Serveur de $($l.host)" White -NoNewline; W ', connecte-toi, puis Start Game.'
-  W '  En jeu : rejoins son raid, ou cree le tien pour jouer seul.' Gray
-  W '  Ta progression est enregistree chez lui et envoyee sur GitHub par sa fenetre SPT Coop.' DarkGray
-  Pause-Enter 'Entree pour revenir au tableau de bord'
+  Page (T 'Rejoindre' 'Join') 'join'
+  Box-Top ((T 'Partie de {0}' "{0}'s game") -f $l.host) $(if ($up) { 'Green' } else { 'DarkYellow' })
+  if ($up) { Box-Ln ("~Green~$($script:Ok) ~Gray~" + ((T 'Le serveur de {0} répond.' "{0}'s server is answering.") -f $l.host)) }
+  else { Box-Ln ('~Yellow~! ~Gray~' + ((T 'Le serveur de {0} ne répond pas encore (il démarre ?).' "{0}'s server is not answering yet (starting?).") -f $l.host)) }
+  Box-Ln
+  Box-Ln ("~Cyan~1 ~Gray~$(T 'Dans le launcher, choisis' 'In the launcher, pick') ~White~Serveur de $($l.host)")
+  Box-Ln ("~Cyan~2 ~Gray~$(T 'Connecte-toi puis' 'Log in then') ~White~Start Game")
+  Box-Ln ("~Cyan~3 ~Gray~$(T 'En jeu : rejoins son raid, ou crée le tien pour jouer seul.' 'In game: join their raid, or create your own to play solo.')")
+  Box-Bot $(if ($up) { 'Green' } else { 'DarkYellow' })
+  Ln ('~DarkGray~' + (T 'Ta progression est enregistrée chez lui et envoyée sur GitHub par sa fenêtre SPT Coop.' 'Your progress is saved on their PC and uploaded by their SPT Coop window.'))
+  Done-Key (T 'une touche pour revenir au tableau de bord' 'press any key to go back')
 }
 
+# ---------------------------------------------------------------------
+#  Héberger
+# ---------------------------------------------------------------------
 function Show-HostPanel($next, $gameUp, [string]$note) {
-  Header 'TU HEBERGES'
-  Label 'SERVEUR'; W "EN MARCHE   (port $Port)" Green
+  Page (T 'Tu héberges' 'You are hosting') 'host'
   $ip = Get-MyIp
-  Label 'LES POTES'; W "choisissent 'Serveur de $Me' dans le launcher" White
-  if ($ip) { Label ''; W "adresse Tailscale : $ip`:$Port" DarkGray }
-  W ''
-  Label 'SAUVEGARDE'
-  switch ($script:SyncState) {
-    'ok'      { W "[OK] envoyee sur GitHub a $('{0:HH:mm}' -f $script:LastOk)" Green -NoNewline; W "   ($(Ago $script:LastOk))" DarkGray }
-    'offline' { W '[!!] envoi impossible (Internet ?) - nouvel essai automatique' Yellow }
-    default   { W "[..] $($script:SyncState)" Yellow }
-  }
-  Label ''; W "prochaine sauvegarde auto a $('{0:HH:mm}' -f $next)" DarkGray
-  W ''
-  Label 'JEU'; if ($gameUp) { W 'en cours' Green } else { W 'ferme' Gray }
+  Box-Top (T 'SERVEUR' 'SERVER') 'Green' (Badge (T 'EN MARCHE' 'RUNNING') 'White' 'DarkGreen')
+  Box-Ln ("~Gray~$(T 'Les potes choisissent' 'Friends pick') ~White~Serveur de $Me ~Gray~$(T 'dans le launcher' 'in the launcher')")
+  if ($ip) { Box-Ln ("~DarkGray~Tailscale  ~Gray~$ip`:$Port") }
+  Box-Ln ("~DarkGray~$(T 'jeu' 'game')       " + $(if ($gameUp) { "~Green~$($script:Dot) $(T 'en cours' 'running')" } else { "~DarkGray~$($script:Off) $(T 'fermé' 'closed')" }))
+  Box-Bot 'Green'
+  $sb = switch ($script:SyncState) { 'ok' { Badge (T 'ENVOYÉE' 'UPLOADED') 'White' 'DarkGreen' } 'offline' { Badge (T 'HORS LIGNE' 'OFFLINE') 'Black' 'DarkYellow' } default { Badge '...' 'Black' 'DarkGray' } }
+  Box-Top (T 'SAUVEGARDE' 'SAVE') 'DarkCyan' $sb
+  if ($script:SyncState -eq 'offline') { Box-Ln ('~Yellow~' + (T 'envoi impossible (Internet ?) : nouvel essai automatique' 'upload failed (Internet?): auto retry')) }
+  else { Box-Ln ("~Gray~$(T 'envoyée sur GitHub à' 'uploaded to GitHub at') ~White~$('{0:HH:mm}' -f $script:LastOk) ~DarkGray~($(Ago $script:LastOk))") }
+  $total = $AutosaveMinutes * 60; $left = [Math]::Max(0, [int]($next - (Get-Date)).TotalSeconds)
+  Box-Ln ("~DarkGray~$(T 'prochaine' 'next') " + (Bar ($total - $left) $total 30 'DarkCyan') + " ~Gray~$('{0:HH:mm}' -f $next)")
+  Box-Bot
   $l = Get-Lock
-  if ($l -and $l.host -ne $Me) { W ''; W "  [!!] $($l.host) a pris la main sur l'hebergement ! Finis ta session (F)." Red }
-  W ''
-  Thin
-  W '   [S] ' Cyan -NoNewline; W 'Sauvegarder maintenant'
-  W '   [F] ' Cyan -NoNewline; W 'FINIR ' White -NoNewline; W ': arrete le serveur et envoie la sauvegarde (quitte le jeu avant)'
-  Thin
-  W '   Ne ferme pas cette fenetre avec la croix : utilise F.' Yellow
-  if ($note) { W ''; W "   $note" Yellow }
+  if ($l -and $l.host -ne $Me) { Ln; Ln ('~Red~! ' + ((T "{0} a pris la main sur l'hébergement ! Finis ta session (F)." '{0} took over hosting! End your session (F).') -f $l.host)) }
+  Ln
+  Ln ("$(KeyCap 'S') $(T 'sauvegarder maintenant' 'save now')     $(KeyCap 'F') ~White~$(T 'FINIR' 'FINISH')~Gray~ : $(T 'arrête le serveur et envoie la sauvegarde' 'stops the server and uploads the save')")
+  Ln ('~Yellow~' + (T 'Ne ferme pas cette fenêtre avec la croix : utilise F.' "Don't close this window with the X: use F."))
+  if ($note) { Ln; Ln "~Yellow~$note" }
+  Screen-End
 }
 
 function Host-Loop($srv) {
   if (-not (Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)) {
-    W '  Demarrage du serveur' -NoNewline
     $i = 0
-    while (-not (Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue) -and $i -lt 240 -and -not $srv.HasExited) { Start-Sleep 1; $i++; if ($i % 3 -eq 0) { W '.' -NoNewline } }
-    W ''
+    while (-not (Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue) -and $i -lt 240 -and -not $srv.HasExited) {
+      Page (T 'Démarrage du serveur' 'Starting the server') 'boot'
+      Ln ("~Cyan~$(Spin) ~Gray~$(T 'le serveur SPT démarre' 'the SPT server is starting')  ~DarkGray~$i s")
+      Screen-End
+      Start-Sleep 1; $i++
+    }
   }
-  if ($srv.HasExited) { W '  [X] Le serveur s''est arrete au demarrage (regarde sa fenetre).' Red }
+  if ($srv.HasExited) { Page (T 'Erreur' 'Error') 'err'; Ln ('~Red~' + (T "Le serveur s'est arrêté au démarrage (regarde sa fenêtre)." 'The server stopped while starting (check its window).')); Done-Key }
   else {
     Start-Launcher
     $next = (Get-Date).AddMinutes($AutosaveMinutes)
@@ -539,21 +531,22 @@ function Host-Loop($srv) {
       }
       Show-HostPanel $next $gameUp $note
       $note = ''
-      $k = Read-KeyTimeout 10
+      $k = Read-Key 10
       if ($k -eq 'S') {
-        W '   Envoi...' Cyan
+        $note = T 'Envoi...' 'Uploading...'; Show-HostPanel $next $gameUp $note; $note = ''
         Invoke-Sync -Policy LocalWins -Lock keep -Msg 'sauvegarde manuelle' | Out-Null
         $next = (Get-Date).AddMinutes($AutosaveMinutes)
       }
       elseif ($k -eq 'F') {
-        if (Get-Process EscapeFromTarkov -ErrorAction SilentlyContinue) { $note = 'Quitte d''abord le jeu (menu principal -> Quitter), puis appuie sur F.'; continue }
+        if (Get-Process EscapeFromTarkov -ErrorAction SilentlyContinue) { $note = T "Quitte d'abord le jeu (menu principal -> Quitter), puis appuie sur F." 'Quit the game first (main menu -> Exit), then press F.'; continue }
         if ($gameSeen) {
           $wait = $ServerSaveSec - [int]((Get-Date) - $gameSeen).TotalSeconds
           while ($wait -gt 0) {
-            W ("`r   Le serveur enregistre la partie... {0,3} s " -f $wait) Cyan -NoNewline
+            Page (T 'Fin de session' 'Ending session') 'ending'
+            Ln ("~Cyan~$(Spin) ~Gray~$(T 'le serveur enregistre la partie' 'the server is saving the game')  " + (Bar ($ServerSaveSec - $wait) $ServerSaveSec 24) + "  ~White~$wait s")
+            Screen-End
             Start-Sleep 1; $wait--
           }
-          W ''
         }
         Get-Process SPT.Launcher -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
         Stop-Process -Id $srv.Id -Force -ErrorAction SilentlyContinue
@@ -562,167 +555,529 @@ function Host-Loop($srv) {
       }
     }
   }
-  Header 'FIN DE SESSION'
-  W '  Envoi de la sauvegarde sur GitHub...' Cyan
+  Page (T 'Fin de session' 'Session ended') 'ending'
+  Ln ('~Cyan~' + (T 'Envoi de la sauvegarde sur GitHub...' 'Uploading the save to GitHub...')); Screen-End
   Start-Sleep 2
   $r = Invoke-Sync -Policy LocalWins -Lock release -Msg 'fin de session'
-  W ''
+  Page (T 'Fin de session' 'Session ended') 'ending'
   if ($r -eq 'ok') {
-    W '  ##############################################################' Green
-    W '  #   [OK] SAUVEGARDE ENVOYEE - hebergement libere              #' Green
-    W '  #   N''importe qui peut maintenant heberger a son tour.        #' Green
-    W '  ##############################################################' Green
+    Box-Top '' 'Green' (Badge 'OK' 'White' 'DarkGreen')
+    Box-Ln ("~Green~$($script:Ok) ~White~$(T 'SAUVEGARDE ENVOYÉE' 'SAVE UPLOADED')~Gray~ - $(T 'hébergement libéré' 'hosting released')")
+    Box-Ln ("~Gray~$(T "N'importe qui peut maintenant héberger à son tour." 'Anyone can host now.')")
+    Box-Bot 'Green'
   } else {
-    W '  [!!] Envoi impossible pour l''instant (Internet ?).' Red
-    W '       La sauvegarde est gardee sur ce PC : relance SPT Coop des que possible,' Yellow
-    W '       elle partira toute seule. En attendant, les autres ne voient pas ta partie.' Yellow
+    Box-Top '' 'Red' (Badge (T 'PAS ENVOYÉE' 'NOT UPLOADED') 'White' 'DarkRed')
+    Box-Ln ('~Yellow~' + (T "Envoi impossible pour l'instant (Internet ?)." 'Upload failed for now (Internet?).'))
+    Box-Ln ('~Gray~' + (T 'La sauvegarde est gardée sur ce PC : relance SPT Coop dès que possible,' 'The save is kept on this PC: start SPT Coop again as soon as possible,'))
+    Box-Ln ('~Gray~' + (T 'elle partira toute seule.' 'it will upload by itself.'))
+    Box-Bot 'Red'
   }
-  Pause-Enter 'Entree pour revenir au tableau de bord'
+  Done-Key (T 'une touche pour revenir au tableau de bord' 'press any key to go back')
 }
 
 function Run-Host {
-  Header 'HEBERGER'
-  $srv = Get-Process SPT.Server -ErrorAction SilentlyContinue | Select-Object -First 1
-  if ($srv) {
-    W '  Un serveur SPT est deja ouvert sur ce PC sans SPT Coop.' Yellow
-    W '  Ferme sa fenetre (la synchro doit charger la derniere sauvegarde avant).' Yellow
-    Pause-Enter 'Ferme-le, puis appuie sur Entree'
-    if (Get-Process SPT.Server -ErrorAction SilentlyContinue) { W '  Il tourne toujours : retour au menu.' Red; Pause-Enter; return }
+  Page (T 'Héberger' 'Host') 'hoststart'
+  if (Get-Process SPT.Server -ErrorAction SilentlyContinue) {
+    Ln ('~Yellow~' + (T 'Un serveur SPT est déjà ouvert sur ce PC sans SPT Coop.' 'An SPT server is already open on this PC without SPT Coop.'))
+    Ln ('~Gray~' + (T 'Ferme sa fenêtre (la synchro doit charger la dernière sauvegarde avant).' 'Close its window (the sync must load the latest save first).'))
+    Done-Key (T 'ferme-le, puis une touche' 'close it, then press a key')
+    if (Get-Process SPT.Server -ErrorAction SilentlyContinue) { Page (T 'Héberger' 'Host') 'hoststart'; Ln ('~Red~' + (T 'Il tourne toujours : retour au menu.' 'Still running: back to menu.')); Done-Key; return }
   }
-  W '  Verification de qui heberge...' DarkGray
+  Page (T 'Héberger' 'Host') 'hoststart'
+  Ln ('~DarkGray~' + (T 'Vérification de qui héberge...' 'Checking who is hosting...')); Screen-End
   Repo-Refresh | Out-Null
   $script:ForceFrom = $null
   $l = Get-Lock
   if ($l -and $l.host -ne $Me) {
+    Page (T 'Héberger' 'Host') 'hoststart'
     if (Lock-IsFresh $l) {
-      W "  $($l.host) heberge deja en ce moment." Yellow
-      W '  Rejoins-le plutot (touche 2) : tu peux quand meme faire tes raids seul sur son serveur.' White
-      W '  Si tu es SUR que son serveur est ferme, tape FORCER.' DarkYellow
-      if ((Read-Host '  Ta reponse (Entree = retour)') -ne 'FORCER') { return }
+      Ln ('~Yellow~' + ((T '{0} héberge déjà en ce moment.' '{0} is already hosting.') -f $l.host))
+      Ln ('~White~' + (T 'Rejoins-le plutôt (touche 2) : tu peux quand même faire tes raids seul sur son serveur.' 'Join them instead (key 2): you can still raid solo on their server.'))
+      Ln ('~DarkYellow~' + (T 'Si tu es SÛR que son serveur est fermé, tape FORCER.' 'If you are SURE their server is closed, type FORCE.'))
+      $a = Read-Line (T 'Ta réponse (Entrée = retour)' 'Your answer (Enter = back)')
+      if ($a -ne 'FORCER' -and $a -ne 'FORCE') { return }
     } else {
-      W "  $($l.host) ne donne plus signe de vie depuis $(Ago (Lock-Seen $l)) (PC eteint ou plante ?)." Yellow
-      W '  Ce qu''il n''a pas pu envoyer sera propose en cas de conflit quand il reviendra.' DarkGray
-      if ((Read-Host '  Prendre la main ? (o/n)') -notmatch '^[oOyY]') { return }
+      Ln ('~Yellow~' + ((T '{0} ne donne plus signe de vie depuis {1} (PC éteint ou planté ?).' '{0} has been silent since {1} (PC off or crashed?).') -f $l.host, (Ago (Lock-Seen $l))))
+      Ln ('~DarkGray~' + (T "Ce qu'il n'a pas pu envoyer sera proposé en cas de conflit quand il reviendra." 'What they could not upload will show up as a conflict when they come back.'))
+      if (-not (Ask-YesNo (T 'Prendre la main ?' 'Take over?'))) { return }
     }
     $script:ForceFrom = $l.host
   }
-  Ensure-Mods
-  W '  Recuperation de la derniere sauvegarde...' Cyan
+  if (-not (Apply-Mods)) { return }
+  Page (T 'Héberger' 'Host') 'hoststart'
+  Ln ('~Cyan~' + (T 'Récupération de la dernière sauvegarde...' 'Fetching the latest save...')); Screen-End
   $script:LockSince = $null
   $r = Invoke-Sync -Policy Ask -Lock take -Msg 'commence a heberger'
-  if ($r -eq 'locked')    { W '  Quelqu''un vient de commencer a heberger juste avant toi : rejoins-le (touche 2) !' Yellow; Pause-Enter; return }
+  if ($r -eq 'locked')    { Page (T 'Héberger' 'Host') 'hoststart'; Ln ('~Yellow~' + (T "Quelqu'un vient de commencer à héberger juste avant toi : rejoins-le (touche 2) !" 'Someone started hosting just before you: join them (key 2)!')); Done-Key; return }
   if ($r -eq 'cancelled') { return }
   if ($r -eq 'offline') {
-    W '  GitHub injoignable : tu peux jouer, la sauvegarde partira des que possible.' Yellow
-    W '  Attention : tant que ce n''est pas envoye, les autres ne voient pas ta partie.' Yellow
-    if ((Read-Host '  Jouer quand meme ? (o/n)') -notmatch '^[oOyY]') { return }
+    Page (T 'Héberger' 'Host') 'hoststart'
+    Ln ('~Yellow~' + (T 'GitHub injoignable : tu peux jouer, la sauvegarde partira dès que possible.' 'GitHub unreachable: you can play, the save will upload as soon as possible.'))
+    Ln ('~Yellow~' + (T "Attention : tant que ce n'est pas envoyé, les autres ne voient pas ta partie." "Careful: until it's uploaded, the others don't see your progress."))
+    if (-not (Ask-YesNo (T 'Jouer quand même ?' 'Play anyway?'))) { return }
   }
-  W '  [OK] Sauvegarde chargee, hebergement reserve a ton nom.' Green
   Update-LauncherServers
   Set-FikaForceIp (Get-MyIp)
   $srv = Start-Process (Join-Path $Rt 'SPT.Server.exe') -WorkingDirectory $Rt -PassThru -WindowStyle Minimized
   Host-Loop $srv
 }
 
+# ---------------------------------------------------------------------
+#  Historique
+# ---------------------------------------------------------------------
 function Run-History {
-  Header 'HISTORIQUE DES SAUVEGARDES'
-  if (-not (Repo-Refresh)) { W '  GitHub injoignable.' Yellow; Pause-Enter; return }
-  $log = @(GitOut log -25 '--format=%h|%cd|%s' '--date=format:%d/%m %H:%M' -- save)
-  if ($log.Count -eq 0 -or -not $log[0]) { W '  Aucun historique.'; Pause-Enter; return }
-  $i = 0
-  foreach ($e in $log) { $i++; $p = ([string]$e) -split '\|', 3; W ("   [{0,2}] " -f $i) Cyan -NoNewline; W ("{0}   {1}" -f $p[1], $p[2]) }
-  W ''
-  $a = Read-Host '  Numero de la version a restaurer (Entree = retour)'
-  if (-not ($a -match '^\d+$') -or [int]$a -lt 1 -or [int]$a -gt $log.Count) { return }
-  $p = ([string]$log[[int]$a - 1]) -split '\|', 3
+  Page (T 'Historique des sauvegardes' 'Save history') 'hist'
+  Ln ('~DarkGray~' + (T 'Chargement...' 'Loading...')); Screen-End
+  if (-not (Repo-Refresh)) { Page (T 'Historique' 'History') 'hist'; Ln ('~Yellow~' + (T 'GitHub injoignable.' 'GitHub unreachable.')); Done-Key; return }
+  $log = @(GitOut log -40 '--format=%h|%cd|%s' '--date=format:%d/%m %H:%M' -- save | Where-Object { $_ })
+  if (-not $log.Count) { Page (T 'Historique' 'History') 'hist'; Ln (T 'Aucun historique.' 'No history.'); Done-Key; return }
+  $items = @($log | ForEach-Object { $p = ([string]$_) -split '\|', 3; [pscustomobject]@{ Hash = $p[0]; When = $p[1]; Msg = $p[2] } })
+  $head = { Logo (T 'sauvegarde partagée' 'shared save') "~DarkGray~$(T 'joueur' 'player') ~White~$Me"; Ln; Ln "~Cyan~$([char]0x25A0) ~White~$(T 'Historique : choisis une version à restaurer' 'History: pick a version to restore')"; Ln }
+  $r = Show-List -Name 'histlist' -Head $head -Title (T 'Versions envoyées' 'Uploaded versions') -Items $items -Visible 14 `
+        -Render { param($it, $i, $sel) $who = ''; $what = $it.Msg; if ($it.Msg -match '^\[([^\]]+)\]\s*(.*)$') { $who = $Matches[1]; $what = $Matches[2] }; "~Gray~$($it.When)  ~White~$(Pad $who 12) ~DarkGray~$what" } `
+        -Footer @("$(KeyCap (T 'Entrée' 'Enter')) $(T 'restaurer' 'restore')   $(KeyCap (T 'Échap' 'Esc')) $(T 'retour' 'back')")
+  if ($r.Key -ne 'ENTER') { return }
+  $pick = $items[$r.Index]
   $l = Get-Lock
-  if ($l -and $l.host -ne $Me -and (Lock-IsFresh $l)) { W "  $($l.host) heberge en ce moment : restaure quand il aura fini." Red; Pause-Enter; return }
-  if (Get-Process SPT.Server -ErrorAction SilentlyContinue) { W '  Ferme d''abord le serveur SPT.' Red; Pause-Enter; return }
+  if ($l -and $l.host -ne $Me -and (Lock-IsFresh $l)) { Page (T 'Historique' 'History') 'hist'; Ln ('~Red~' + ((T '{0} héberge en ce moment : restaure quand il aura fini.' '{0} is hosting: restore when they are done.') -f $l.host)); Done-Key; return }
+  if (Get-Process SPT.Server -ErrorAction SilentlyContinue) { Page (T 'Historique' 'History') 'hist'; Ln ('~Red~' + (T "Ferme d'abord le serveur SPT." 'Close the SPT server first.')); Done-Key; return }
 
   Remove-Item -LiteralPath $Save -Recurse -Force -ErrorAction SilentlyContinue
-  Git checkout $p[0] -- save | Out-Null
-  Header "RESTAURER LA VERSION DU $($p[1]) ?"
+  Git checkout $pick.Hash -- save | Out-Null
+  Page ((T 'Restaurer la version du {0} ?' 'Restore the version from {0}?') -f $pick.When) 'hist'
+  Box-Top (T 'Cette version contient' 'This version contains')
   foreach ($f in @(Get-ChildItem -LiteralPath (Join-Path $Save 'profiles') -File -Filter *.json -ErrorAction SilentlyContinue)) {
     $pi = Get-ProfileInfo $f.FullName
-    W ("   {0,-18}" -f $pi.Nick) White -NoNewline; W ("niv. {0,-3}  {1,10} xp" -f $pi.Level, (Fmt-Xp $pi.Xp)) Cyan
+    if ($pi.Nick) { Box-Ln ("~White~$(Pad $pi.Nick 16) ~DarkGray~$(T 'niv.' 'lvl') ~White~$(Pad ([string]$pi.Level) 3) " + (Bar $pi.Level 79 22) + "  ~Cyan~$((Fmt-Num $pi.Xp).PadLeft(10)) xp") }
   }
-  W ''
-  W '  La version actuelle reste dans l''historique (on peut y revenir).' DarkGray
-  if ((Read-Host '  Confirmer la restauration pour tout le monde ? (o/n)') -notmatch '^[oOyY]') { Repo-Refresh | Out-Null; return }
+  Box-Bot
+  Ln ('~DarkGray~' + (T "La version actuelle reste dans l'historique (on peut y revenir)." 'The current version stays in history (you can come back to it).'))
+  if (-not (Ask-YesNo (T 'Restaurer pour tout le monde ?' 'Restore for everyone?'))) { Repo-Refresh | Out-Null; return }
   $all = @{}
-  foreach ($r in @($User, $Save)) { foreach ($k in (Get-Keys $r)) { $all[$k] = $true } }
+  foreach ($root in @($User, $Save)) { foreach ($k in (Get-Keys $root)) { $all[$k] = $true } }
   Backup-Local @($all.Keys)
   foreach ($k in @($all.Keys)) { Copy-Key $Save $User $k }
-  $r = Commit-Push "[$Me] restauration de la sauvegarde du $($p[1])"
-  if ($r -eq 'ok' -or $r -eq 'nochange') { Update-Base @(); Set-SyncResult 'ok' | Out-Null; W '  [OK] Sauvegarde restauree et envoyee.' Green }
-  else { W '  Restauree sur ce PC ; elle sera envoyee a la prochaine synchro.' Yellow }
-  Pause-Enter
+  $res = Commit-Push "[$Me] restauration de la sauvegarde du $($pick.When)"
+  Page (T 'Historique' 'History') 'hist'
+  if ($res -eq 'ok' -or $res -eq 'nochange') { Update-Base @(); Set-SyncResult 'ok' | Out-Null; Ln ("~Green~$($script:Ok) " + (T 'Sauvegarde restaurée et envoyée.' 'Save restored and uploaded.')) }
+  else { Ln ('~Yellow~' + (T 'Restaurée sur ce PC ; elle sera envoyée à la prochaine synchro.' 'Restored on this PC; it will upload on next sync.')) }
+  Done-Key
 }
 
-# Session precedente mal fermee (croix, plantage, coupure) ?
+# ---------------------------------------------------------------------
+#  Mods : liste du groupe
+# ---------------------------------------------------------------------
+$script:ModUpdates = @{}
+
+function Mods-Head { Logo (T 'sauvegarde partagée' 'shared save') "~DarkGray~$(T 'joueur' 'player') ~White~$Me"; Ln }
+function Show-EditResult([string]$r) {
+  if ($r -eq 'ok') { return $true }
+  Page (T 'Mods' 'Mods') 'modmsg'
+  if ($r -eq 'blocked') { Ln ('~Yellow~' + $script:EditWhy) }
+  else { Ln ('~Yellow~' + (T 'GitHub injoignable : réessaie plus tard.' 'GitHub unreachable: try again later.')) }
+  Done-Key
+  return $false
+}
+function Wrap([string]$text, [int]$w) {
+  $out = @(); $line = ''
+  foreach ($word in ($text -split '\s+')) {
+    if (-not $word) { continue }
+    if (($line.Length + $word.Length + 1) -gt $w) { $out += $line; $line = $word } else { $line = ($line + ' ' + $word).Trim() }
+  }
+  if ($line) { $out += $line }
+  return $out
+}
+function Strip-Html([string]$h) { [Net.WebUtility]::HtmlDecode(($h -replace '<[^>]+>', ' ')) -replace '\s+', ' ' }
+
+function Run-Mods {
+  $sel = 0
+  Page (T 'Mods' 'Mods') 'mods'; Ln ('~DarkGray~' + (T 'Chargement...' 'Loading...')); Screen-End
+  Repo-Refresh | Out-Null
+  while ($true) {
+    $mods = Get-Mods (Read-Coop); $state = Read-ModState
+    $order = @($mods | Sort-Object @{ e = { if ($_.core) { 0 } elseif (-not $_.auto) { 1 } else { 2 } } }, name)
+    $names = @{}; foreach ($m in $mods) { $names[$m.id] = $m.name }
+    $render = {
+      param($m, $i, $isSel)
+      $dot = if ($m.enabled) { "~Green~$($script:Dot)" } else { "~DarkGray~$($script:Off)" }
+      $nc = if ($m.enabled) { 'White' } else { 'DarkGray' }
+      $tag = ''
+      if ($m.core) { $tag = "~DarkCyan~$(T 'base coop' 'coop core')" }
+      elseif ($m.auto) { $by = @(Get-Dependents $mods $m.id | Where-Object { -not $_.auto } | ForEach-Object { $_.name }); $tag = "~DarkGray~$(T 'dépendance' 'dependency')" + $(if ($by.Count) { " ($($by[0])$(if ($by.Count -gt 1) { ' +' + ($by.Count - 1) }))" } else { '' }) }
+      elseif (-not $m.enabled) { $tag = "~DarkGray~$(T 'désactivé' 'disabled')" }
+      if ($script:ModUpdates[$m.id]) { $tag = "~Yellow~$([char]0x2191) $($script:ModUpdates[$m.id].version)  " + $tag }
+      if ($m.enabled -and -not $state.ContainsKey($m.id)) { $tag = "~Yellow~$(T 'à installer' 'to install')  " + $tag }
+      "$dot ~$nc~$(Pad ([string]$m.name) 30) ~DarkGray~$(Pad ([string]$m.version) 8) $tag"
+    }
+    $foot = @(
+      "$(KeyCap 'A') ~White~$(T 'ajouter (Forge)' 'add (Forge)')~Gray~  $(KeyCap 'D') $(T 'activer/désactiver' 'enable/disable')  $(KeyCap 'X') $(T 'supprimer' 'delete')",
+      "$(KeyCap 'U') $(T 'mises à jour' 'updates')  $(KeyCap (T 'Entrée' 'Enter')) $(T 'détails' 'details')  $(KeyCap (T 'Échap' 'Esc')) $(T 'retour' 'back')",
+      ('~DarkGray~' + (T 'Les changements valent pour tout le groupe et s''installent seuls chez chacun.' 'Changes apply to the whole group and install by themselves on every PC.'))
+    )
+    $r = Show-List -Name 'modlist' -Head { Mods-Head; Ln "~Cyan~$([char]0x25A0) ~White~$(T 'Mods du groupe' 'Group mods')"; Ln } -Title ((T '{0} mods' '{0} mods') -f $order.Count) `
+          -Items $order -Render $render -Footer $foot -Keys @('A', 'D', 'X', 'U') -Start $sel -Visible 14
+    $sel = $r.Index
+    if ($r.Key -eq 'ESC') { return }
+    $m = if ($order.Count) { $order[[Math]::Min($sel, $order.Count - 1)] } else { $null }
+    switch ($r.Key) {
+      'A'     { Run-Market; $sel = 0 }
+      'U'     { Check-ModUpdates $mods }
+      'D'     { if ($m) { Toggle-Mod $mods $m } }
+      'X'     { if ($m) { Remove-ModEntry $mods $m } }
+      'ENTER' { if ($m) { Show-ModDetails $mods $m $state } }
+    }
+  }
+}
+function Explain-Locked($m) {
+  Page $m.name 'modmsg'
+  if ($m.core) { Ln ('~Yellow~' + (T 'Mod de base du coop (Fika) : indispensable, on ne peut pas le retirer.' 'Coop core mod (Fika): required, it cannot be removed.')) }
+  else { Ln ('~Yellow~' + (T 'Installé automatiquement comme dépendance : il partira tout seul quand plus aucun mod n''en aura besoin.' 'Installed automatically as a dependency: it will go away by itself when no mod needs it anymore.')) }
+  Done-Key
+}
+function Toggle-Mod($mods, $m) {
+  if ($m.core -or $m.auto) { Explain-Locked $m; return }
+  $id = $m.id
+  if ($m.enabled) {
+    $dep = @(Get-Dependents $mods $id | Where-Object { -not $_.auto })
+    if ($dep.Count) {
+      Page ((T 'Désactiver {0}' 'Disable {0}') -f $m.name) 'modmsg'
+      Ln ((T '~Gray~Ces mods en ont besoin et seront désactivés aussi : ~White~{0}' '~Gray~These mods need it and will be disabled too: ~White~{0}') -f (($dep | ForEach-Object { $_.name }) -join ', '))
+      if (-not (Ask-YesNo (T 'Continuer ?' 'Continue?'))) { return }
+    }
+    $ids = @($id) + @($dep | ForEach-Object { $_.id })
+    $r = Edit-ModList { param($l) foreach ($x in $l) { if ($ids -contains $x.id) { $x.enabled = $false } }; , $l } "desactive $($m.name)"
+  } else {
+    $r = Edit-ModList {
+      param($l)
+      $byId = @{}; foreach ($x in $l) { $byId[$x.id] = $x }
+      $st = New-Object System.Collections.Stack; $st.Push($id); $seen = @{}
+      while ($st.Count) { $d = $st.Pop(); if ($seen[$d] -or -not $byId[$d]) { continue }; $seen[$d] = $true; $byId[$d].enabled = $true; foreach ($y in @($byId[$d].deps)) { $st.Push($y) } }
+      , $l
+    } "active $($m.name)"
+  }
+  if (Show-EditResult $r) { Apply-Mods | Out-Null }
+}
+function Remove-ModEntry($mods, $m) {
+  if ($m.core -or $m.auto) { Explain-Locked $m; return }
+  $id = $m.id
+  $dep = @(Get-Dependents $mods $id | Where-Object { -not $_.auto })
+  Page ((T 'Supprimer {0}' 'Delete {0}') -f $m.name) 'modmsg'
+  Ln ((T '~Gray~{0} sera retiré de la liste du groupe et désinstallé chez tout le monde.' '~Gray~{0} will be removed from the group list and uninstalled on every PC.') -f $m.name)
+  if ($dep.Count) { Ln ((T '~Yellow~Ces mods en ont besoin et seront supprimés aussi : ~White~{0}' '~Yellow~These mods need it and will be deleted too: ~White~{0}') -f (($dep | ForEach-Object { $_.name }) -join ', ')) }
+  Ln ('~DarkGray~' + (T 'Ses dépendances qui ne servent plus à rien partent aussi.' 'Its dependencies that are no longer needed go too.'))
+  if (-not (Ask-YesNo (T 'Supprimer ?' 'Delete?'))) { return }
+  $ids = @($id) + @($dep | ForEach-Object { $_.id })
+  $r = Edit-ModList { param($l) $n = New-Object System.Collections.ArrayList; foreach ($x in $l) { if ($ids -notcontains $x.id) { [void]$n.Add($x) } }; , $n } "supprime $($m.name)"
+  if (Show-EditResult $r) { Apply-Mods | Out-Null }
+}
+function Show-ModDetails($mods, $m, $state) {
+  Page $m.name 'moddet'
+  Box-Top (T 'Détails' 'Details')
+  Box-Ln ("~DarkGray~version   ~White~$($m.version)" + $(if ($script:ModUpdates[$m.id]) { "   ~Yellow~$([char]0x2191) $($script:ModUpdates[$m.id].version) $(T 'disponible' 'available')" } else { '' }))
+  Box-Ln ("~DarkGray~$(T 'état' 'state')      " + $(if ($m.enabled) { "~Green~$(T 'actif' 'enabled')" } else { "~DarkGray~$(T 'désactivé' 'disabled')" }) + "   ~DarkGray~$(T 'sur ce PC' 'on this PC') " + $(if ($state.ContainsKey($m.id)) { "~Green~$($script:Ok) $(T 'installé' 'installed')" } else { "~Yellow~$(T 'pas installé' 'not installed')" }))
+  $deps = @($m.deps | ForEach-Object { $d = Find-Mod $mods $_; if ($d) { $d.name } else { $_ } })
+  if ($deps.Count) { Box-Ln ("~DarkGray~$(T 'a besoin de' 'needs')  ~Gray~" + ($deps -join ', ')) }
+  $by = @(Get-Dependents $mods $m.id | ForEach-Object { $_.name })
+  if ($by.Count) { Box-Ln ("~DarkGray~$(T 'requis par' 'needed by')  ~Gray~" + ($by -join ', ')) }
+  if ($m.page) { Box-Ln ("~DarkGray~page      ~Gray~$($m.page)") }
+  Box-Bot
+  Ln ("$(KeyCap 'O') $(T 'ouvrir la page' 'open page')   $(KeyCap 'D') $(T 'activer/désactiver' 'enable/disable')   $(KeyCap 'X') $(T 'supprimer' 'delete')   $(KeyCap (T 'Échap' 'Esc')) $(T 'retour' 'back')")
+  Screen-End
+  switch (Read-Key) {
+    'O' { if ($m.page) { Start-Process $m.page } }
+    'D' { Toggle-Mod $mods $m }
+    'X' { Remove-ModEntry $mods $m }
+  }
+  Screen-Reset
+}
+function Check-ModUpdates($mods) {
+  $list = @($mods | Where-Object { -not $_.core -and $_.forgeId -and $_.kind -ne 'addon' })
+  $addonUpd = @{}
+  $found = @()
+  $i = 0
+  foreach ($m in $list) {
+    $i++
+    Page (T 'Mises à jour' 'Updates') 'upd'
+    Ln ("~Cyan~$(Spin) ~Gray~$(T 'vérification' 'checking') " + (Bar $i $list.Count 24) + "  ~White~$($m.name)")
+    Screen-End
+    $v = Forge-LatestVersion $m.kind ([int]$m.forgeId)
+    if (-not $v) { continue }
+    $newer = $false
+    try { $newer = ([version]($v.version -replace '[^\d\.].*$', '')) -gt ([version]($m.version -replace '[^\d\.].*$', '')) } catch { $newer = ($v.version -ne $m.version) }
+    if ($newer) {
+      $script:ModUpdates[$m.id] = $v; $found += $m
+      $fa = Forge-FikaAddon ([int]$m.forgeId) ([string]$v.version)
+      if ($fa) { $addonUpd["addon:$($fa.Addon.id)"] = $fa }
+    }
+  }
+  Page (T 'Mises à jour' 'Updates') 'upd'
+  if (-not $found.Count) { Ln ("~Green~$($script:Ok) " + (T 'Tous les mods sont à jour.' 'All mods are up to date.')); Done-Key; return }
+  Box-Top ((T '{0} mise(s) à jour' '{0} update(s)') -f $found.Count)
+  foreach ($m in $found) { Box-Ln ("~White~$(Pad $m.name 32) ~DarkGray~$(Pad $m.version 9) ~Gray~$([char]0x2192) ~Yellow~$($script:ModUpdates[$m.id].version)") }
+  Box-Bot
+  if (-not (Ask-YesNo (T 'Mettre à jour pour tout le groupe ?' 'Update for the whole group?'))) { return }
+  # nouvelles dépendances eventuelles
+  $extra = [ordered]@{}
+  foreach ($m in $found) { foreach ($d in @($script:ModUpdates[$m.id].dependencies | ForEach-Object { $_ } | Where-Object { $_ })) { if (-not (Find-Mod $mods "mod:$($d.id)")) { try { Resolve-ForgeMod ([int]$d.id) 'mod' $mods $extra $true | Out-Null } catch {} } } }
+  $upd = $script:ModUpdates
+  $r = Edit-ModList {
+    param($l)
+    foreach ($x in $l) {
+      $v = $upd[$x.id]
+      if ($v -and ($found | Where-Object { $_.id -eq $x.id })) {
+        $x.version = [string]$v.version; $x.url = [string]$v.link
+        $nd = @($v.dependencies | ForEach-Object { $_ } | Where-Object { $_ } | ForEach-Object { "mod:$($_.id)" })
+        $x.deps = @(@($nd) + @($x.deps | Where-Object { $_ -like 'addon:*' }) | Select-Object -Unique)
+      }
+      $fa = $addonUpd[$x.id]
+      if ($fa) { $x.version = [string]$fa.Version.version; $x.url = [string]$fa.Version.link }
+    }
+    foreach ($e in $extra.Values) { if (-not ($l | Where-Object { $_.id -eq $e.id })) { [void]$l.Add($e) } }
+    , $l
+  } 'mises a jour'
+  if (Show-EditResult $r) { foreach ($m in $found) { $script:ModUpdates.Remove($m.id) }; Apply-Mods | Out-Null }
+}
+
+# ---------------------------------------------------------------------
+#  Marché des mods (Forge sp-mod.com)
+# ---------------------------------------------------------------------
+function Run-Market {
+  $query = ''; $page = 1; $sel = 0
+  while ($true) {
+    Page (T 'Marché des mods' 'Mod market') 'market'
+    Ln ("~Cyan~$(Spin) ~Gray~$(T 'recherche sur sp-mod.com' 'searching sp-mod.com')..."); Screen-End
+    $res = Forge-Search $query $page
+    if (-not $res) { Page (T 'Marché des mods' 'Mod market') 'market'; Ln ('~Yellow~' + (T 'sp-mod.com injoignable.' 'sp-mod.com unreachable.')); Done-Key; return }
+    $items = @($res.data | ForEach-Object { $_ })
+    $last = [int]$res.meta.last_page; if ($last -lt 1) { $last = 1 }
+    $mine = @{}; foreach ($m in (Get-Mods (Read-Coop))) { if ($m.forgeId) { $mine["$($m.forgeId)"] = $true } }
+    $title = if ($query) { "`"$query`"" } else { T 'les plus téléchargés' 'most downloaded' }
+    $render = {
+      param($it, $i, $isSel)
+      $have = if ($mine["$($it.id)"]) { "~Green~$($script:Ok)" } else { ' ' }
+      $fk = if ($it.fika_compatibility -eq $true) { '~Green~Fika' } else { '~DarkGray~Fika?' }
+      "$have ~White~$(Pad ([string]$it.name) 38) ~DarkGray~$([char]0x2193)$(Pad (Fmt-Big $it.downloads) 6) $fk"
+    }
+    $foot = @(
+      "$(KeyCap 'R') ~White~$(T 'rechercher' 'search')~Gray~  $(KeyCap (T 'Entrée' 'Enter')) $(T 'voir / installer' 'view / install')  $(KeyCap 'N') $(T 'page suivante' 'next page')  $(KeyCap 'P') $(T 'précédente' 'previous')",
+      "$(KeyCap (T 'Échap' 'Esc')) $(T 'retour' 'back')   ~DarkGray~$(T 'mods compatibles SPT' 'mods compatible with SPT') $SptVersion  ~Green~$($script:Ok)~DarkGray~ = $(T 'déjà dans le groupe' 'already in group')"
+    )
+    $r = Show-List -Name 'marketlist' -Head { Mods-Head; Ln "~Cyan~$([char]0x25A0) ~White~$(T 'Marché des mods' 'Mod market')  ~DarkGray~sp-mod.com"; Ln } `
+          -Title "$title - page $page/$last" -Items $items -Render $render -Footer $foot -Keys @('R', 'N', 'P') -Start $sel -Visible 14 `
+          -Empty (T 'aucun résultat' 'no result')
+    $sel = $r.Index
+    switch ($r.Key) {
+      'ESC'   { return }
+      'R'     { $query = (Read-Line (T 'Rechercher (Entrée vide = les plus téléchargés)' 'Search (empty = most downloaded)')).Trim(); $page = 1; $sel = 0 }
+      'N'     { if ($page -lt $last) { $page++; $sel = 0 } }
+      'P'     { if ($page -gt 1) { $page--; $sel = 0 } }
+      'ENTER' { if ($items.Count) { Show-ForgeMod $items[$r.Index] } }
+    }
+  }
+}
+function Show-ForgeMod($it) {
+  Page $it.name 'forgemod'
+  Ln ("~Cyan~$(Spin) ~Gray~$(T 'lecture des versions' 'reading versions')..."); Screen-End
+  $v = Forge-LatestVersion 'mod' ([int]$it.id)
+  $mods = Get-Mods (Read-Coop)
+  $have = Find-Mod $mods "mod:$($it.id)"
+  Page $it.name 'forgemod'
+  Box-Top (T 'Mod' 'Mod') 'DarkCyan' "~DarkGray~$([char]0x2193) $(Fmt-Big $it.downloads)"
+  foreach ($line in (Wrap ([string]$it.teaser) 66 | Select-Object -First 3)) { Box-Ln "~Gray~$line" }
+  Box-Ln
+  if ($v) {
+    $fk = switch ([string]$v.fika_compatibility) { 'compatible' { "~Green~$($script:Ok) $(T 'compatible' 'compatible')" } 'incompatible' { "~Red~x $(T 'INCOMPATIBLE' 'INCOMPATIBLE')" } default { "~Yellow~? $(T 'non confirmé' 'not confirmed')" } }
+    Box-Ln ("~DarkGray~version   ~White~$($v.version)   ~DarkGray~SPT ~Gray~$($v.spt_version_constraint)   ~DarkGray~Fika $fk")
+    $deps = @($v.dependencies | ForEach-Object { $_ } | Where-Object { $_ } | ForEach-Object { $_.name })
+    if ($deps.Count) { Box-Ln ("~DarkGray~$(T 'a besoin de' 'needs')  ~Gray~" + ($deps -join ', ') + " ~DarkGray~($(T 'installé tout seul' 'installed automatically'))") }
+  } else {
+    Box-Ln ('~Red~' + ((T 'Aucune version compatible SPT {0}.' 'No version compatible with SPT {0}.') -f $SptVersion))
+  }
+  Box-Ln ("~DarkGray~page      ~Gray~$($it.detail_url)")
+  Box-Bot
+  if ($have -and -not $have.auto) { Ln ("~Green~$($script:Ok) " + (T 'Déjà dans la liste du groupe.' 'Already in the group list.')) }
+  $canInstall = $v -and -not ($have -and -not $have.auto)
+  Ln (($(if ($canInstall) { "$(KeyCap 'I') ~White~$(T 'installer pour le groupe' 'install for the group')~Gray~   " } else { '' })) + "$(KeyCap 'O') $(T 'ouvrir la page' 'open page')   $(KeyCap (T 'Échap' 'Esc')) $(T 'retour' 'back')")
+  Screen-End
+  $k = Read-Key; Screen-Reset
+  if ($k -eq 'O') { Start-Process $it.detail_url; return }
+  if ($k -ne 'I' -or -not $canInstall) { return }
+
+  $why = Test-CanEditMods
+  if ($why) { Page $it.name 'forgemod'; Ln "~Yellow~$why"; Done-Key; return }
+  # dependances (+ addon Fika) avant de toucher a la liste
+  $found = New-Object System.Collections.ArrayList
+  $prog = { param($e) [void]$found.Add($e); Page $it.name 'forgemod'; Ln ("~Cyan~$(Spin) ~Gray~$(T 'dépendances' 'dependencies') : ~White~" + (($found | ForEach-Object { $_.name }) -join ', ')); Screen-End }
+  try { $acc = Resolve-ForgeMod ([int]$it.id) 'mod' $mods $null $false $prog }
+  catch { Page $it.name 'forgemod'; Ln ('~Red~' + $_.Exception.Message); Done-Key; return }
+  $new = @($acc.Values | Where-Object { -not (Find-Mod $mods $_.id) })
+  if ($new.Count -and -not $new[0].name) { $new[0].name = $it.name; $new[0].page = $it.detail_url }
+  Page $it.name 'forgemod'
+  Box-Top (T 'Sera installé chez tout le groupe' 'Will be installed for the whole group') 'Green'
+  foreach ($e in $new) { Box-Ln ("~Green~+ ~White~$(Pad ([string]$e.name) 36) ~DarkGray~$(Pad $e.version 9)" + $(if ($e.auto) { "~DarkGray~$(T 'dépendance' 'dependency')" } else { '' })) }
+  if ($have -and $have.auto) { Box-Ln ("~Gray~$($have.name) ~DarkGray~$(T 'passe de dépendance à mod choisi' 'changes from dependency to chosen mod')") }
+  Box-Bot 'Green'
+  if ($v.fika_compatibility -ne 'compatible') { Ln ('~Yellow~! ' + (T "Compatibilité Fika non confirmée : ça peut poser problème en coop." 'Fika compatibility not confirmed: it may cause issues in coop.')) }
+  if (-not (Ask-YesNo (T 'Installer ?' 'Install?'))) { return }
+  $mainId = "mod:$($it.id)"
+  $r = Edit-ModList {
+    param($l)
+    foreach ($e in $new) { if (-not ($l | Where-Object { $_.id -eq $e.id })) { [void]$l.Add($e) } }
+    foreach ($x in $l) { if ($x.id -eq $mainId) { $x.auto = $false; $x.enabled = $true } }
+    , $l
+  } "ajoute $($it.name)"
+  if (Show-EditResult $r) { Apply-Mods | Out-Null }
+}
+
+# ---------------------------------------------------------------------
+#  Réglages : XP, compétences (partagés via SVM), langue (personnelle)
+# ---------------------------------------------------------------------
+function Nearest-Step($steps, [double]$v) { $best = 0; for ($i = 0; $i -lt $steps.Count; $i++) { if ([Math]::Abs($steps[$i] - $v) -lt [Math]::Abs($steps[$best] - $v)) { $best = $i } }; return $best }
+function Run-Settings {
+  $rates = Get-Rates
+  $svm = $rates.Ok
+  $xi = Nearest-Step $script:XpSteps $rates.Xp; $si = Nearest-Step $script:SkillSteps $rates.Skill
+  $lang = $script:Lang
+  $row = 0; $msg = ''
+  while ($true) {
+    Page (T 'Réglages' 'Settings') 'settings'
+    $rows = @(
+      @{ L = (T "Multiplicateur d'XP" 'XP multiplier'); V = (Fmt-Mult $script:XpSteps[$xi]); Hint = (T "XP de fin de raid (survie, MIA...) pour tout le groupe" 'end-of-raid XP (survived, MIA...) for the whole group'); On = $svm },
+      @{ L = (T 'Compétences' 'Skills');                V = (Fmt-Mult $script:SkillSteps[$si]); Hint = (T 'vitesse de progression des compétences et des armes' 'skill and weapon mastery progression speed'); On = $svm },
+      @{ L = (T 'Langue (ce PC)' 'Language (this PC)'); V = $(if ($lang -eq 'fr') { 'Français' } else { 'English' }); Hint = (T 'chaque joueur choisit la sienne' 'each player picks their own'); On = $true }
+    )
+    Box-Top (T 'Réglages' 'Settings')
+    for ($i = 0; $i -lt $rows.Count; $i++) {
+      $r = $rows[$i]; $isSel = ($i -eq $row)
+      $pre = if ($isSel) { "~Black/Cyan~$($script:Arr)~Gray~ " } else { '  ' }
+      $val = if (-not $r.On) { "~DarkGray~$(T 'SVM absent' 'SVM missing')" } elseif ($isSel) { "~Cyan~$([char]0x25C4) ~Black/White~ $($r.V) ~Cyan~ $([char]0x25BA)" } else { "~White~  $($r.V)  " }
+      Box-Ln ("$pre~$(if ($isSel) { 'White' } else { 'Gray' })~$(Pad $r.L 26) $val")
+      Box-Ln ("    ~DarkGray~$($r.Hint)")
+    }
+    Box-Bot
+    Ln ('~DarkGray~' + (T "XP et compétences : partagés par tout le groupe, pris en compte au prochain lancement du serveur." 'XP and skills: shared by the whole group, applied the next time the server starts.'))
+    Ln ('~DarkGray~' + (T '1 = vanilla (Tarkov normal).' '1 = vanilla (regular Tarkov).'))
+    if ($msg) { Ln; Ln $msg; $msg = '' }
+    Ln
+    Ln ("$(KeyCap ([string][char]0x2191 + [char]0x2193)) $(T 'choisir' 'select')  $(KeyCap ([string][char]0x2190 + [char]0x2192)) $(T 'changer' 'change')  $(KeyCap (T 'Entrée' 'Enter')) ~White~$(T 'enregistrer' 'save')~Gray~  $(KeyCap (T 'Échap' 'Esc')) $(T 'retour' 'back')")
+    Screen-End
+    $k = Read-Key
+    switch ($k) {
+      'UP'    { if ($row -gt 0) { $row-- } }
+      'DOWN'  { if ($row -lt 2) { $row++ } }
+      'LEFT'  { switch ($row) { 0 { if ($svm -and $xi -gt 0) { $xi-- } } 1 { if ($svm -and $si -gt 0) { $si-- } } 2 { $lang = $(if ($lang -eq 'fr') { 'en' } else { 'fr' }) } } }
+      'RIGHT' { switch ($row) { 0 { if ($svm -and $xi -lt $script:XpSteps.Count - 1) { $xi++ } } 1 { if ($svm -and $si -lt $script:SkillSteps.Count - 1) { $si++ } } 2 { $lang = $(if ($lang -eq 'fr') { 'en' } else { 'fr' }) } } }
+      'ESC'   { return }
+      'ENTER' {
+        if ($lang -ne $script:Lang) { $script:Lang = $lang; Save-Cfg; Screen-Reset }
+        $nx = $script:XpSteps[$xi]; $ns = $script:SkillSteps[$si]
+        if ($svm -and ([Math]::Abs($nx - $rates.Xp) -gt 0.001 -or [Math]::Abs($ns - $rates.Skill) -gt 0.001)) {
+          Page (T 'Réglages' 'Settings') 'settings'; Ln ('~Cyan~' + (T 'Enregistrement...' 'Saving...')); Screen-End
+          Repo-Refresh | Out-Null
+          $why = Test-CanEditMods
+          if ($why) { $msg = "~Yellow~$why"; continue }
+          # on part de la derniere version partagee avant de modifier
+          $s0 = Invoke-Sync -Policy Auto -Msg 'synchro'
+          if ($s0 -ne 'ok') { $msg = '~Yellow~' + (T 'Synchro impossible (conflit ou hors ligne) : règle-la avec 3 puis réessaie.' 'Sync failed (conflict or offline): fix it with 3 then try again.'); continue }
+          try { Set-Rates $nx $ns } catch { $msg = '~Red~' + $_.Exception.Message; continue }
+          $s1 = Invoke-Sync -Policy Auto -Msg ("reglages : XP {0}, competences {1}" -f (Fmt-Mult $nx), (Fmt-Mult $ns))
+          $rates = Get-Rates
+          if ($s1 -eq 'ok') { $msg = "~Green~$($script:Ok) " + (T 'Enregistré et envoyé au groupe.' 'Saved and sent to the group.') }
+          else { $msg = '~Yellow~' + (T "Enregistré sur ce PC, sera envoyé à la prochaine synchro." 'Saved on this PC, will upload on next sync.') }
+        } else { $msg = "~Green~$($script:Ok) " + (T 'Enregistré.' 'Saved.') }
+      }
+    }
+  }
+}
+
+# ---------------------------------------------------------------------
+#  Reprise après une session mal fermée (croix, plantage, coupure)
+# ---------------------------------------------------------------------
 function Recover-IfNeeded {
   Repo-Refresh | Out-Null
   $l = Get-Lock
   if (-not $l -or $l.host -ne $Me) { return }
   $srv = Get-Process SPT.Server -ErrorAction SilentlyContinue | Select-Object -First 1
+  Page (T 'Reprise' 'Recovery') 'recover'
   if ($srv) {
-    Header 'REPRISE'
-    W '  Ton serveur tourne toujours : reprise de la sauvegarde automatique.' Cyan
+    Ln ('~Cyan~' + (T 'Ton serveur tourne toujours : reprise de la sauvegarde automatique.' 'Your server is still running: resuming autosave.')); Screen-End
     $script:LockSince = $l.since
     Start-Sleep 2
     Host-Loop $srv
   } else {
-    Header 'REPRISE'
-    W '  Ta derniere session d''hebergement n''a pas ete fermee proprement.' Yellow
-    W '  Envoi de ta sauvegarde et liberation de l''hebergement...' Cyan
+    Ln ('~Yellow~' + (T "Ta dernière session d'hébergement n'a pas été fermée proprement." 'Your last hosting session was not closed properly.'))
+    Ln ('~Cyan~' + (T "Envoi de ta sauvegarde et libération de l'hébergement..." 'Uploading your save and releasing hosting...')); Screen-End
     $r = Invoke-Sync -Policy LocalWins -Lock release -Msg 'fin de session (reprise)'
-    if ($r -eq 'ok') { W '  [OK] C''est fait.' Green } else { W '  [!!] Envoi impossible pour l''instant, nouvel essai plus tard.' Yellow }
+    if ($r -eq 'ok') { Ln ("~Green~$($script:Ok) " + (T "C'est fait." 'Done.')) } else { Ln ('~Yellow~' + (T "Envoi impossible pour l'instant, nouvel essai plus tard." 'Upload failed for now, will retry later.')) }
+    Screen-End
     Start-Sleep 2
   }
 }
 
 function Run-Menu {
+  Ui-Init
+  Page (T 'Démarrage' 'Starting') 'start'; Ln ("~Cyan~$(Spin) ~Gray~$(T 'connexion à GitHub' 'connecting to GitHub')..."); Screen-End
   Recover-IfNeeded
-  Ensure-Mods
+  Apply-Mods | Out-Null
+  if (-not (Test-GameOrServer) -and -not (Test-CanEditMods)) {
+    if (Ensure-SvmPreset) { Invoke-Sync -Policy Auto -Msg 'SVM : preset SPT-Coop' | Out-Null }
+  }
   Set-FikaForceIp (Get-MyIp)
   Update-LauncherServers
   while ($true) {
     if (Get-Process SPT.Server -ErrorAction SilentlyContinue) { Repo-Refresh | Out-Null; Set-SyncResult 'server' | Out-Null }
-    else { Invoke-Sync -Policy Auto -Msg 'synchro' | Out-Null }
+    else {
+      Invoke-Sync -Policy Auto -Msg 'synchro' | Out-Null
+      if (@((Get-ModWork).Ops).Count -and -not (Test-GameOrServer)) { Apply-Mods | Out-Null }
+    }
     Show-Dashboard
-    switch (Read-KeyTimeout 60) {
+    $k = Read-Key 60
+    switch ($k) {
       '1' { Run-Host }
       '2' { if ($script:OtherHost) { Run-Join } }
       '3' {
-        Header 'SYNCHRONISATION'
-        if (Get-Process SPT.Server -ErrorAction SilentlyContinue) { W '  Un serveur SPT tourne : ferme-le d''abord.' Yellow; Pause-Enter }
-        else { $r = Invoke-Sync -Policy Ask -Msg 'synchro'; if ($r -eq 'ok') { W '  [OK] A jour.' Green; Start-Sleep 1 } }
+        Page (T 'Synchronisation' 'Sync') 'sync'
+        if (Get-Process SPT.Server -ErrorAction SilentlyContinue) { Ln ('~Yellow~' + (T "Un serveur SPT tourne : ferme-le d'abord." 'An SPT server is running: close it first.')); Done-Key }
+        else {
+          Ln ("~Cyan~$(Spin) ~Gray~$(T 'synchronisation' 'syncing')..."); Screen-End
+          $r = Invoke-Sync -Policy Ask -Msg 'synchro'
+          Page (T 'Synchronisation' 'Sync') 'sync'
+          switch ($r) {
+            'ok'      { Ln ("~Green~$($script:Ok) " + (T 'À jour.' 'Up to date.')); Screen-End; Start-Sleep -Milliseconds 800 }
+            'offline' { Ln ('~Yellow~' + (T 'GitHub injoignable.' 'GitHub unreachable.')); Done-Key }
+            default   { }
+          }
+        }
       }
-      '4' { Run-History }
-      'Q' { return }
+      '4' { Run-Mods }
+      '5' { Run-Settings }
+      '6' { Run-History }
+      'L' { $script:Lang = $(if ($script:Lang -eq 'fr') { 'en' } else { 'fr' }); Save-Cfg }
+      'Q' { Cursor-On; Clear-Host; return }
     }
+    Screen-Reset
   }
 }
 
 # =====================================================================
-if (-not (Test-Path (Join-Path $Rt 'SPT.Server.exe'))) { Stop-WithMessage "SPT introuvable dans $Spt" }
+if (-not (Test-Path (Join-Path $Rt 'SPT.Server.exe'))) { Stop-WithMessage "SPT introuvable / not found : $Spt" }
 
 switch ($Mode) {
   'Setup' {
-    Ensure-Mods
+    Sync-Mods -Quiet | Out-Null
     Set-FikaForceIp (Get-MyIp)
     $first = @(Get-ChildItem -LiteralPath $Base -Recurse -File -ErrorAction SilentlyContinue).Count -eq 0
     $r = Invoke-Sync -Policy $(if ($first) { 'RemoteWins' } else { 'Auto' }) -Msg 'synchro'
     Update-LauncherServers
-    W "  Sauvegarde : $r" $(if ($r -eq 'ok') { 'Green' } else { 'Yellow' })
+    Write-Host "  Sauvegarde / save : $r" -ForegroundColor $(if ($r -eq 'ok') { 'Green' } else { 'Yellow' })
     exit 0
   }
   'Sync' {
     $r = Invoke-Sync -Policy $Policy -Msg 'synchro'
-    W "  Sauvegarde : $r" $(if ($r -eq 'ok') { 'Green' } else { 'Yellow' })
+    Write-Host "  Sauvegarde / save : $r"
     exit 0
   }
-  'Host'  { Recover-IfNeeded; Run-Host; Run-Menu }
-  'Join'  { Recover-IfNeeded; Invoke-Sync -Policy Auto | Out-Null; Run-Join; Run-Menu }
+  'Host'  { Ui-Init; Recover-IfNeeded; Run-Host; Run-Menu }
+  'Join'  { Ui-Init; Recover-IfNeeded; Invoke-Sync -Policy Auto | Out-Null; Run-Join; Run-Menu }
   default { Run-Menu }
 }
