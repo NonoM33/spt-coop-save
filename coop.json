@@ -170,6 +170,21 @@
                      "deps":  [
 
                               ]
+                 },
+                 {
+                     "id":  "mod:1657",
+                     "name":  "MergeConsumables",
+                     "version":  "1.6.3",
+                     "url":  "https://sp-mod.com/mod/download/1657/mergeconsumables/1.6.3",
+                     "kind":  "mod",
+                     "forgeId":  1657,
+                     "page":  "https://sp-mod.com/mod/1657/mergeconsumables",
+                     "core":  false,
+                     "enabled":  true,
+                     "auto":  false,
+                     "deps":  [
+
+                              ]
                  }
              ]
 }
