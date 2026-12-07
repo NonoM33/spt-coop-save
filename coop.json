@@ -215,6 +215,21 @@
                      "deps":  [
 
                               ]
+                 },
+                 {
+                     "id":  "mod:1342",
+                     "name":  "UI Fixes",
+                     "version":  "6.0.4",
+                     "url":  "https://sp-mod.com/mod/download/1342/ui-fixes/6.0.4",
+                     "kind":  "mod",
+                     "forgeId":  1342,
+                     "page":  "https://sp-mod.com/mod/1342/ui-fixes",
+                     "core":  false,
+                     "enabled":  true,
+                     "auto":  false,
+                     "deps":  [
+
+                              ]
                  }
              ]
 }
