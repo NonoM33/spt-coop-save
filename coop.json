@@ -260,6 +260,21 @@
                      "deps":  [
 
                               ]
+                 },
+                 {
+                     "id":  "mod:1283",
+                     "name":  "Trader Modding And Improved Weapon Building",
+                     "version":  "2.1.2",
+                     "url":  "https://sp-mod.com/mod/download/1283/trader-modding-and-improved-weapon-building/2.1.2",
+                     "kind":  "mod",
+                     "forgeId":  1283,
+                     "page":  "https://sp-mod.com/mod/1283/trader-modding-and-improved-weapon-building",
+                     "core":  false,
+                     "enabled":  true,
+                     "auto":  false,
+                     "deps":  [
+
+                              ]
                  }
              ]
 }
