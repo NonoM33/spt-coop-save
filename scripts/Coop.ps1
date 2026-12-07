@@ -423,10 +423,11 @@ function Show-Dashboard {
   Box-Bot
   # --- groupe ---
   Box-Top (T 'GROUPE' 'GROUP') 'DarkCyan'
-  $xpTxt = if ($rates.Ok) { "~DarkGray~XP ~White~$(Fmt-Mult $rates.Xp)   ~DarkGray~$(T 'compétences' 'skills') ~White~$(Fmt-Mult $rates.Skill)" } else { "~DarkGray~XP ~White~x1" }
+  $xpTxt = if ($rates.Ok) { "~DarkGray~XP ~White~$(Fmt-Mult $rates.Xp)    ~DarkGray~$(T 'compétences' 'skills') ~White~$(Fmt-Mult $rates.Skill)    ~DarkGray~$(T 'marché dès le niveau' 'flea from level') ~White~$($rates.Flea)" } else { "~DarkGray~XP ~White~x1" }
   $mTxt = "~DarkGray~mods ~White~$(@($mods | Where-Object { $_.enabled }).Count) " + $(if ($pending) { "~Yellow~(+$pending)" } else { "~Green~$($script:Ok)" })
   $tTxt = if ($ip) { "~DarkGray~Tailscale ~Green~$($script:Dot) $ip" } else { "~DarkGray~Tailscale ~Red~$($script:Dot) $(T 'déconnecté' 'disconnected')" }
-  Box-Ln "$xpTxt   $mTxt   $tTxt"
+  Box-Ln $xpTxt
+  Box-Ln "$mTxt    $tTxt"
   Box-Bot
   Ln
   # --- menu ---
@@ -936,7 +937,7 @@ function Nearest-Step($steps, [double]$v) { $best = 0; for ($i = 0; $i -lt $step
 function Run-Settings {
   $rates = Get-Rates
   $svm = $rates.Ok
-  $xi = Nearest-Step $script:XpSteps $rates.Xp; $si = Nearest-Step $script:SkillSteps $rates.Skill
+  $xi = Nearest-Step $script:XpSteps $rates.Xp; $si = Nearest-Step $script:SkillSteps $rates.Skill; $fi = Nearest-Step $script:FleaSteps $rates.Flea
   $lang = $script:Lang
   $row = 0; $msg = ''
   while ($true) {
@@ -944,6 +945,7 @@ function Run-Settings {
     $rows = @(
       @{ L = (T "Multiplicateur d'XP" 'XP multiplier'); V = (Fmt-Mult $script:XpSteps[$xi]); Hint = (T "XP de fin de raid (survie, MIA...) pour tout le groupe" 'end-of-raid XP (survived, MIA...) for the whole group'); On = $svm },
       @{ L = (T 'Compétences' 'Skills');                V = (Fmt-Mult $script:SkillSteps[$si]); Hint = (T 'vitesse de progression des compétences et des armes' 'skill and weapon mastery progression speed'); On = $svm },
+      @{ L = (T 'Marché dès le niveau' 'Flea from level'); V = ("$($script:FleaSteps[$fi])" + $(if ($script:FleaSteps[$fi] -eq $script:FleaVanilla) { ' (vanilla)' } else { '' })); Hint = (T 'niveau pour acheter/vendre au marché (Tarkov : 15)' 'level to buy/sell on the flea (Tarkov: 15)'); On = $svm },
       @{ L = (T 'Langue (ce PC)' 'Language (this PC)'); V = $(if ($lang -eq 'fr') { 'Français' } else { 'English' }); Hint = (T 'chaque joueur choisit la sienne' 'each player picks their own'); On = $true }
     )
     Box-Top (T 'Réglages' 'Settings')
@@ -955,7 +957,7 @@ function Run-Settings {
       Box-Ln ("    ~DarkGray~$($r.Hint)")
     }
     Box-Bot
-    Ln ('~DarkGray~' + (T 'XP et compétences : pour tout le groupe, actifs au prochain lancement' 'XP and skills: for the whole group, active the next time the server'))
+    Ln ('~DarkGray~' + (T 'XP, compétences, marché : pour tout le groupe, actifs au prochain lancement' 'XP, skills, flea: for the whole group, active the next time the server'))
     Ln ('~DarkGray~' + (T 'du serveur.  x1 = vanilla (Tarkov normal).' 'starts.  x1 = vanilla (regular Tarkov).'))
     if ($msg) { Ln; Ln $msg; $msg = '' }
     Ln
@@ -964,14 +966,14 @@ function Run-Settings {
     $k = Read-Key
     switch ($k) {
       'UP'    { if ($row -gt 0) { $row-- } }
-      'DOWN'  { if ($row -lt 2) { $row++ } }
-      'LEFT'  { switch ($row) { 0 { if ($svm -and $xi -gt 0) { $xi-- } } 1 { if ($svm -and $si -gt 0) { $si-- } } 2 { $lang = $(if ($lang -eq 'fr') { 'en' } else { 'fr' }) } } }
-      'RIGHT' { switch ($row) { 0 { if ($svm -and $xi -lt $script:XpSteps.Count - 1) { $xi++ } } 1 { if ($svm -and $si -lt $script:SkillSteps.Count - 1) { $si++ } } 2 { $lang = $(if ($lang -eq 'fr') { 'en' } else { 'fr' }) } } }
+      'DOWN'  { if ($row -lt 3) { $row++ } }
+      'LEFT'  { switch ($row) { 0 { if ($svm -and $xi -gt 0) { $xi-- } } 1 { if ($svm -and $si -gt 0) { $si-- } } 2 { if ($svm -and $fi -gt 0) { $fi-- } } 3 { $lang = $(if ($lang -eq 'fr') { 'en' } else { 'fr' }) } } }
+      'RIGHT' { switch ($row) { 0 { if ($svm -and $xi -lt $script:XpSteps.Count - 1) { $xi++ } } 1 { if ($svm -and $si -lt $script:SkillSteps.Count - 1) { $si++ } } 2 { if ($svm -and $fi -lt $script:FleaSteps.Count - 1) { $fi++ } } 3 { $lang = $(if ($lang -eq 'fr') { 'en' } else { 'fr' }) } } }
       'ESC'   { return }
       'ENTER' {
         if ($lang -ne $script:Lang) { $script:Lang = $lang; Save-Cfg; Screen-Reset }
-        $nx = $script:XpSteps[$xi]; $ns = $script:SkillSteps[$si]
-        if ($svm -and ([Math]::Abs($nx - $rates.Xp) -gt 0.001 -or [Math]::Abs($ns - $rates.Skill) -gt 0.001)) {
+        $nx = $script:XpSteps[$xi]; $ns = $script:SkillSteps[$si]; $nf = $script:FleaSteps[$fi]
+        if ($svm -and ([Math]::Abs($nx - $rates.Xp) -gt 0.001 -or [Math]::Abs($ns - $rates.Skill) -gt 0.001 -or $nf -ne $rates.Flea)) {
           Page (T 'Réglages' 'Settings') 'settings'; Ln ('~Cyan~' + (T 'Enregistrement...' 'Saving...')); Screen-End
           Repo-Refresh | Out-Null
           $why = Test-CanEditMods
@@ -979,8 +981,8 @@ function Run-Settings {
           # on part de la derniere version partagee avant de modifier
           $s0 = Invoke-Sync -Policy Auto -Msg 'synchro'
           if ($s0 -ne 'ok') { $msg = '~Yellow~' + (T 'Synchro impossible (conflit ou hors ligne) : règle-la avec 3 puis réessaie.' 'Sync failed (conflict or offline): fix it with 3 then try again.'); continue }
-          try { Set-Rates $nx $ns } catch { $msg = '~Red~' + $_.Exception.Message; continue }
-          $s1 = Invoke-Sync -Policy Auto -Msg ("reglages : XP {0}, competences {1}" -f (Fmt-Mult $nx), (Fmt-Mult $ns))
+          try { Set-Rates $nx $ns $nf } catch { $msg = '~Red~' + $_.Exception.Message; continue }
+          $s1 = Invoke-Sync -Policy Auto -Msg ("reglages : XP {0}, competences {1}, marche niv. {2}" -f (Fmt-Mult $nx), (Fmt-Mult $ns), $nf)
           $rates = Get-Rates
           if ($s1 -eq 'ok') { $msg = "~Green~$($script:Ok) " + (T 'Enregistré et envoyé au groupe.' 'Saved and sent to the group.') }
           else { $msg = '~Yellow~' + (T "Enregistré sur ce PC, sera envoyé à la prochaine synchro." 'Saved on this PC, will upload on next sync.') }
