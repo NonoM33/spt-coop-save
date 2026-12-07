@@ -200,6 +200,21 @@
                      "deps":  [
 
                               ]
+                 },
+                 {
+                     "id":  "mod:2076",
+                     "name":  "Hideout In Progress",
+                     "version":  "3.0.0",
+                     "url":  "https://sp-mod.com/mod/download/2076/hideout-in-progress/3.0.0",
+                     "kind":  "mod",
+                     "forgeId":  2076,
+                     "page":  "https://sp-mod.com/mod/2076/hideout-in-progress",
+                     "core":  false,
+                     "enabled":  true,
+                     "auto":  false,
+                     "deps":  [
+
+                              ]
                  }
              ]
 }
