@@ -275,6 +275,21 @@
                      "deps":  [
 
                               ]
+                 },
+                 {
+                     "id":  "mod:3554",
+                     "name":  "Super Build",
+                     "version":  "1.0.0",
+                     "url":  "https://sp-mod.com/mod/download/3554/super-build/1.0.0",
+                     "kind":  "mod",
+                     "forgeId":  3554,
+                     "page":  "https://sp-mod.com/mod/3554/super-build",
+                     "core":  false,
+                     "enabled":  true,
+                     "auto":  false,
+                     "deps":  [
+
+                              ]
                  }
              ]
 }
