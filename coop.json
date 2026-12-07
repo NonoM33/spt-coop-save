@@ -230,6 +230,21 @@
                      "deps":  [
 
                               ]
+                 },
+                 {
+                     "id":  "mod:2221",
+                     "name":  "BALL - Better Ammo Loading List",
+                     "version":  "1.1.1",
+                     "url":  "https://sp-mod.com/mod/download/2221/ball-better-ammo-loading-list/1.1.1",
+                     "kind":  "mod",
+                     "forgeId":  2221,
+                     "page":  "https://sp-mod.com/mod/2221/ball-better-ammo-loading-list",
+                     "core":  false,
+                     "enabled":  true,
+                     "auto":  false,
+                     "deps":  [
+
+                              ]
                  }
              ]
 }
