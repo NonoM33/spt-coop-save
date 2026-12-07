@@ -2,8 +2,8 @@
     "PresetNotes":  "SPT Coop : reglages partages du groupe (SPT Coop \u003e Reglages / Settings)",
     "Player":  {
                    "EnablePlayer":  true,
-                   "SkillProgMult":  0.4,
-                   "WeaponSkillMult":  1,
+                   "SkillProgMult":  1.2,
+                   "WeaponSkillMult":  3,
                    "HydrationLoss":  1,
                    "EnergyLoss":  1,
                    "BlackStomach":  5,
@@ -14,15 +14,53 @@
                                   "PMCHMult":  1.2
                               },
                    "RaidMult":  {
-                                    "MIA":  1,
-                                    "Runner":  0.5,
-                                    "Survived":  1.3,
-                                    "Killed":  1
+                                    "MIA":  3,
+                                    "Runner":  1.5,
+                                    "Survived":  3.9,
+                                    "Killed":  3
                                 },
                    "DiedHealth":  {
                                       "Saveeffects":  true,
                                       "Savehealth":  true,
                                       "Health_blacked":  0.1
                                   }
-               }
+               },
+    "Fleamarket":  {
+                       "EnableFleamarket":  true,
+                       "EnablePlayerOffers":  true,
+                       "FleaMarketLevel":  10,
+                       "FleaFIR":  false,
+                       "FleaNoFIRSell":  false,
+                       "EventOffers":  false,
+                       "FeesMult":  3,
+                       "Sell_chance":  50,
+                       "Sell_mult":  1.24,
+                       "Tradeoffer_min":  0,
+                       "Tradeoffer_max":  1,
+                       "Rep_gain":  0.02,
+                       "Rep_loss":  0.03,
+                       "TieredFlea":  true,
+                       "DisableBSGList":  false,
+                       "OverrideOffers":  false,
+                       "SellOffersAmount":  10,
+                       "EnableFleaConditions":  false,
+                       "DynamicOffers":  {
+                                             "ExpireThreshold":  1400,
+                                             "BundleOfferChance":  1,
+                                             "BarterChance":  0,
+                                             "Stack_min":  10,
+                                             "Stack_max":  600,
+                                             "PerOffer_min":  7,
+                                             "PerOffer_max":  30,
+                                             "Eurooffers":  8,
+                                             "Dollaroffers":  14,
+                                             "Roubleoffers":  78,
+                                             "NonStack_min":  1,
+                                             "NonStack_max":  10,
+                                             "Time_min":  6,
+                                             "Time_max":  60,
+                                             "Price_min":  0.8,
+                                             "Price_max":  1.2
+                                         }
+                   }
 }
