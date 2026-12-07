@@ -1,0 +1,28 @@
+{
+    "PresetNotes":  "SPT Coop : reglages partages du groupe (SPT Coop \u003e Reglages / Settings)",
+    "Player":  {
+                   "EnablePlayer":  true,
+                   "SkillProgMult":  0.4,
+                   "WeaponSkillMult":  1,
+                   "HydrationLoss":  1,
+                   "EnergyLoss":  1,
+                   "BlackStomach":  5,
+                   "CharXP":  {
+                                  "ScavKill":  80,
+                                  "ScavHMult":  1.1,
+                                  "PMCKill":  175,
+                                  "PMCHMult":  1.2
+                              },
+                   "RaidMult":  {
+                                    "MIA":  1,
+                                    "Runner":  0.5,
+                                    "Survived":  1.3,
+                                    "Killed":  1
+                                },
+                   "DiedHealth":  {
+                                      "Saveeffects":  true,
+                                      "Savehealth":  true,
+                                      "Health_blacked":  0.1
+                                  }
+               }
+}
