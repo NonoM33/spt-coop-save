@@ -155,6 +155,21 @@
                      "deps":  [
 
                               ]
+                 },
+                 {
+                     "id":  "mod:2955",
+                     "name":  "Quick Sell",
+                     "version":  "4.3.0",
+                     "url":  "https://sp-mod.com/mod/download/2955/quick-sell/4.3.0",
+                     "kind":  "mod",
+                     "forgeId":  2955,
+                     "page":  "https://sp-mod.com/mod/2955/quick-sell",
+                     "core":  false,
+                     "enabled":  true,
+                     "auto":  false,
+                     "deps":  [
+
+                              ]
                  }
              ]
 }
