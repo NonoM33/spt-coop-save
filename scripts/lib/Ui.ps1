@@ -57,11 +57,27 @@ function Screen-End {
   $script:LinesBefore = $script:LinesNow
 }
 function Screen-Reset { $script:LastScreen = '' }
-function Ln([string]$m = '') {
+function Ln-One([string]$m) {
   Write-Host '  ' -NoNewline
   $n = Out-Markup $m ($script:ScreenW - 2)
   Write-Host (' ' * [Math]::Max(0, $script:ScreenW - 2 - $n))
   $script:LinesNow++
+}
+# ligne de texte ; trop longue -> coupee entre deux mots (les couleurs suivent)
+function Ln([string]$m = '') {
+  $max = $script:ScreenW - 2
+  if ((Markup-Len $m) -le $max) { Ln-One $m; return }
+  $parts = [regex]::Split($m, $script:MarkRx)
+  $line = ''; $len = 0; $color = ''
+  for ($i = 0; $i -lt $parts.Count; $i++) {
+    if ($i % 2 -eq 1) { $color = "~$($parts[$i])~"; $line += $color; continue }
+    foreach ($w in [regex]::Split($parts[$i], '(?<= )')) {
+      if (-not $w) { continue }
+      if ($len -gt 0 -and $len + $w.TrimEnd().Length -gt $max) { Ln-One ($line -replace '\s+((~[A-Za-z/]+~)*)$', '$1'); $line = $color; $len = 0; $w = $w.TrimStart() }
+      $line += $w; $len += $w.Length
+    }
+  }
+  if ($len -gt 0) { Ln-One $line }
 }
 
 # ---------- cadres ----------

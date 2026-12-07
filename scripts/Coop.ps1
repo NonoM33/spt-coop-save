@@ -366,7 +366,7 @@ function Show-Dashboard {
   $l = Get-Lock
   $ip = Get-MyIp
   $rates = Get-Rates
-  $mods = @(); try { $mods = @(Get-Mods (Read-Coop)) } catch {}
+  $mods = @(); try { $mods = Get-Mods (Read-Coop) } catch {}
   $pending = @((Get-ModWork).Ops).Count
 
   Screen-Begin 'dash'
@@ -712,7 +712,7 @@ function Run-Mods {
     $foot = @(
       "$(KeyCap 'A') ~White~$(T 'ajouter (Forge)' 'add (Forge)')~Gray~  $(KeyCap 'D') $(T 'activer/désactiver' 'enable/disable')  $(KeyCap 'X') $(T 'supprimer' 'delete')",
       "$(KeyCap 'U') $(T 'mises à jour' 'updates')  $(KeyCap (T 'Entrée' 'Enter')) $(T 'détails' 'details')  $(KeyCap (T 'Échap' 'Esc')) $(T 'retour' 'back')",
-      ('~DarkGray~' + (T 'Les changements valent pour tout le groupe et s''installent seuls chez chacun.' 'Changes apply to the whole group and install by themselves on every PC.'))
+      ('~DarkGray~' + (T 'Valable pour tout le groupe : chaque PC s''installe tout seul.' 'Applies to the whole group: every PC installs by itself.'))
     )
     $r = Show-List -Name 'modlist' -Head { Mods-Head; Ln "~Cyan~$([char]0x25A0) ~White~$(T 'Mods du groupe' 'Group mods')"; Ln } -Title ((T '{0} mods' '{0} mods') -f $order.Count) `
           -Items $order -Render $render -Footer $foot -Keys @('A', 'D', 'X', 'U') -Start $sel -Visible 14
@@ -955,8 +955,8 @@ function Run-Settings {
       Box-Ln ("    ~DarkGray~$($r.Hint)")
     }
     Box-Bot
-    Ln ('~DarkGray~' + (T "XP et compétences : partagés par tout le groupe, pris en compte au prochain lancement du serveur." 'XP and skills: shared by the whole group, applied the next time the server starts.'))
-    Ln ('~DarkGray~' + (T '1 = vanilla (Tarkov normal).' '1 = vanilla (regular Tarkov).'))
+    Ln ('~DarkGray~' + (T 'XP et compétences : pour tout le groupe, actifs au prochain lancement' 'XP and skills: for the whole group, active the next time the server'))
+    Ln ('~DarkGray~' + (T 'du serveur.  x1 = vanilla (Tarkov normal).' 'starts.  x1 = vanilla (regular Tarkov).'))
     if ($msg) { Ln; Ln $msg; $msg = '' }
     Ln
     Ln ("$(KeyCap ([string][char]0x2191 + [char]0x2193)) $(T 'choisir' 'select')  $(KeyCap ([string][char]0x2190 + [char]0x2192)) $(T 'changer' 'change')  $(KeyCap (T 'Entrée' 'Enter')) ~White~$(T 'enregistrer' 'save')~Gray~  $(KeyCap (T 'Échap' 'Esc')) $(T 'retour' 'back')")
