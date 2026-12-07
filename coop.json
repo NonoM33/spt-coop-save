@@ -245,6 +245,21 @@
                      "deps":  [
 
                               ]
+                 },
+                 {
+                     "id":  "mod:3321",
+                     "name":  "Automatic Weaponsmith",
+                     "version":  "1.0.2",
+                     "url":  "https://sp-mod.com/mod/download/3321/automatic-weaponsmith/1.0.2",
+                     "kind":  "mod",
+                     "forgeId":  3321,
+                     "page":  "https://sp-mod.com/mod/3321/automatic-weaponsmith",
+                     "core":  false,
+                     "enabled":  true,
+                     "auto":  false,
+                     "deps":  [
+
+                              ]
                  }
              ]
 }
