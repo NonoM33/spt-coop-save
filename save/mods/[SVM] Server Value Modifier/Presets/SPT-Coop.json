@@ -28,7 +28,7 @@
     "Fleamarket":  {
                        "EnableFleamarket":  true,
                        "EnablePlayerOffers":  true,
-                       "FleaMarketLevel":  10,
+                       "FleaMarketLevel":  5,
                        "FleaFIR":  false,
                        "FleaNoFIRSell":  false,
                        "EventOffers":  false,
