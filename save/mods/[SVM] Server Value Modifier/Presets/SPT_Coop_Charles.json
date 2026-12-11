@@ -304,7 +304,7 @@
     }
   },
   "Player": {
-    "EnableFatigue": false,
+    "EnableFatigue": true,
     "PMCStats": {
       "MaxHydration": 100,
       "MaxEnergy": 100
@@ -335,7 +335,7 @@
     "HydrationLoss": 1,
     "EnergyLoss": 1,
     "EnableHealth": false,
-    "SkillProgMult": 1.2,
+    "SkillProgMult": 3,
     "Health": {
       "LeftArm": 60,
       "RightArm": 60,
@@ -500,9 +500,9 @@
     "Tradeoffer_max": 1,
     "Rep_loss": 0.03,
     "TieredFlea": true,
-    "Rep_gain": 0.02,
+    "Rep_gain": 0.1,
     "Tradeoffer_min": 0,
-    "Sell_chance": 50,
+    "Sell_chance": 80,
     "FeesMult": 3,
     "DynamicOffers": {
       "ExpireThreshold": 1400,
@@ -527,8 +527,8 @@
     "RepairBox": {
       "NoRandomRepair": false,
       "OpGunRepair": false,
-      "ArmorSkillMult": 0.05,
-      "WeaponMaintenanceSkillMult": 0.6,
+      "ArmorSkillMult": 0.5,
+      "WeaponMaintenanceSkillMult": 6,
       "IntellectSkillMultWeaponKit": 0.045,
       "IntellectSkillMultArmorKit": 0.03,
       "OpArmorRepair": false,
@@ -562,8 +562,8 @@
     "InsuranceMultPraporLvl2": 17,
     "InsuranceMultPraporLvl3": 18,
     "InsuranceMultPraporLvl4": 19,
-    "EnableServices": false,
-    "EnableRepair": false,
+    "EnableServices": true,
+    "EnableRepair": true,
     "ClothesAnySide": false,
     "ClothesLevelUnlock": false,
     "ClothesFree": false,
