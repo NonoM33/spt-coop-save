@@ -346,6 +346,23 @@ function Restore-SharedConfigs([string]$snap) {
     elseif (Test-Path -LiteralPath (Join-Path $Base $k)) { Copy-Key $Base $User $k }
   }
 }
+# Mods fournis avec SPT Coop (scripts\server-mod\<dossier>) : copiés dans user\mods et tenus à jour.
+#   SptCoopConfigPersist : "Appliquer" sur la page /configs est aussi gardé sur le disque
+#   (sinon tout revient à zéro au redémarrage) ; la synchro le partage ensuite.
+function Install-BundledMods {
+  $src = Join-Path $PSScriptRoot '..\server-mod'
+  if (-not (Test-Path -LiteralPath $src)) { return }
+  if (Get-Process SPT.Server -ErrorAction SilentlyContinue) { return }     # DLL verrouillée : au prochain coup
+  foreach ($d in @(Get-ChildItem -LiteralPath $src -Directory)) {
+    $dst = Join-Path $User "mods\$($d.Name)"
+    foreach ($f in @(Get-ChildItem -LiteralPath $d.FullName -File -Recurse)) {
+      $rel = $f.FullName.Substring($d.FullName.Length + 1)
+      $t = Join-Path $dst $rel
+      if ((Test-Path -LiteralPath $t) -and (Get-FileHash -LiteralPath $t -Algorithm SHA1).Hash -eq (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA1).Hash) { continue }
+      try { [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($t)) | Out-Null; Copy-Item -LiteralPath $f.FullName -Destination $t -Force } catch {}
+    }
+  }
+}
 function Test-GameOrServer { [bool](Get-Process SPT.Server, EscapeFromTarkov -ErrorAction SilentlyContinue) }
 
 function Draw-ModOps($ops, [string]$title) {

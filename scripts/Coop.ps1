@@ -596,7 +596,6 @@ function Show-Dashboard {
   $val = { param($id) $s = Find-GroupSetting $id; $c = if ([Math]::Abs($v[$id] - $s.Vanilla) -gt 1e-6) { 'Yellow' } else { 'White' }; "~$c~$(Fmt-Setting $s $v[$id] -Short)" }
   if ($gs.Ok) {
     Box-Ln ("~DarkGray~XP $(& $val 'xp')    ~DarkGray~$(T 'compétences' 'skills') $(& $val 'skill')    ~DarkGray~$(T 'marché dès le niveau' 'flea from level') $(& $val 'flea')")
-    Box-Ln ("~DarkGray~$(T 'planque :' 'hideout:') $(T 'construction' 'build') $(& $val 'build')  ~DarkGray~$(T 'fabric.' 'craft') $(& $val 'craft')  ~DarkGray~scav $(& $val 'scavcase')  ~DarkGray~$(T 'carbu.' 'fuel') $(& $val 'fuel')")
     $lc = Get-LastSettingsChange
     if ($lc) {
       $fresh = ((Get-Date) - $lc.When).TotalMinutes -lt 30
@@ -636,6 +635,7 @@ function Start-Launcher {
   if (-not (Get-Process SPT.Launcher -ErrorAction SilentlyContinue)) { Start-Process (Join-Path $Rt 'SPT.Launcher.exe') -WorkingDirectory $Rt }
 }
 function Apply-Mods {
+  Install-BundledMods
   $r = Sync-Mods
   if ($r -eq 'busy') { return $true }   # jeu/serveur ouvert : on reessaiera plus tard
   return ($r -eq 'ok')
@@ -1208,7 +1208,7 @@ function Open-SptConfigsPage {
   }
   if (-not $url) { return '~Yellow~' + (T "Aucun serveur ne tourne : lance la partie (1), puis W pour ouvrir la page." 'No server running: start the game (1), then W to open the page.') }
   try { Start-Process $url } catch { return '~Red~' + $_.Exception.Message }
-  return '~Gray~' + (T 'Page ouverte. ~White~Appliquer~Gray~ = tout de suite, mais perdu au redémarrage. Pour garder et partager : enregistre un ~White~preset~Gray~ (icône marque-page), puis ~White~I~Gray~ ici pour l''importer.' 'Page opened. ~White~Apply~Gray~ = right away, but lost on restart. To keep and share: save a ~White~preset~Gray~ (bookmark icon), then ~White~I~Gray~ here to import it.')
+  return '~Gray~' + (T 'Page ouverte. ~White~Appliquer~Gray~ = actif tout de suite, gardé sur le disque et partagé avec le groupe (mod SPT Coop sur le serveur).' 'Page opened. ~White~Apply~Gray~ = active right away, kept on disk and shared with the group (SPT Coop server mod).')
 }
 
 function Run-Settings([switch]$Hosting) {
@@ -1225,7 +1225,6 @@ function Run-Settings([switch]$Hosting) {
     Box-Top (T 'PARTIE  -  pour tout le groupe' 'GAME  -  for the whole group') 'DarkCyan' $(if ($svm) { "~DarkGray~SVM ~White~$(Svm-PresetName)" } else { '' })
     $i = 0; $anyPerso = $false
     foreach ($s in $script:GroupSettings) {
-      if ($i -eq 3) { Box-Ln ("~DarkGray~$([char]0x2500)$([char]0x2500) $(T 'planque' 'hideout')") }
       $isSel = ($i -eq $row); $v = $work[$s.Id]
       $changed = [Math]::Abs($v - $orig[$s.Id]) -gt 1e-9
       $perso = -not $changed -and -not (Is-Step $s.Steps $v)
@@ -1252,7 +1251,7 @@ function Run-Settings([switch]$Hosting) {
     Ln
     Ln ("$(KeyCap ([string][char]0x2191 + [char]0x2193)) $(T 'choisir' 'select')  $(KeyCap ([string][char]0x2190 + [char]0x2192)) $(T 'changer' 'change')  $(KeyCap (T 'Entrée' 'Enter')) ~White~$(T 'enregistrer' 'save')" + $(if ($dirty.Count) { " ~Yellow~($($dirty.Count))" } else { '' }) + "~Gray~  $(KeyCap (T 'Échap' 'Esc')) $(T 'retour' 'back')")
     Ln ("$(KeyCap 'A') $(T 'avancé : toutes les valeurs SVM' 'advanced: every SVM value')   $(KeyCap 'G') $(T 'ouvrir Greed (appli SVM)' 'open Greed (SVM app)')")
-    Ln ("$(KeyCap 'C') $(T 'config du serveur SPT (fichiers)' 'SPT server config (files)')   $(KeyCap 'W') $(T 'page /configs' '/configs page')   $(KeyCap 'I') $(T 'importer un preset de /configs' 'import a /configs preset')")
+    Ln ("$(KeyCap 'W') ~White~$(T 'page /configs du serveur' 'server /configs page')~Gray~ $(T '(planque, raids, loot...)' '(hideout, raids, loot...)')   $(KeyCap 'C') $(T 'config serveur (fichiers)' 'server config (files)')")
     Ln ('~DarkGray~' + (Settings-When))
     Screen-End
     $k = Read-Key
@@ -1264,7 +1263,6 @@ function Run-Settings([switch]$Hosting) {
       'RIGHT' { if ($cur) { if ($svm) { $work[$cur.Id] = Step-Move $cur.Steps $work[$cur.Id] 1 } } else { $lang = $(if ($lang -eq 'fr') { 'en' } else { 'fr' }) } }
       'W'     { $msg = Open-SptConfigsPage }
       'C'     { if (Run-ServerConfigs) { $saved = $true } }
-      'I'     { $script:ImportSaved = $false; $msg = Run-ImportSicPreset; if ($script:ImportSaved) { $saved = $true } }
       'A'     { if ($svm) { if (Run-SvmAdvanced) { $saved = $true }; $orig = & $load; $work = & $load } else { $msg = '~Yellow~' + (T 'SVM n''est pas installé (Mods > ajouter).' 'SVM is not installed (Mods > add).') } }
       'G'     { if ($svm) { $r = Run-Greed; if ($r) { $msg = $r.Text; if ($r.Saved) { $saved = $true } }; $orig = & $load; $work = & $load } else { $msg = '~Yellow~' + (T 'SVM n''est pas installé (Mods > ajouter).' 'SVM is not installed (Mods > add).') } }
       'ESC'   {
@@ -1410,88 +1408,6 @@ function Run-ServerConfigs {
 }
 
 # ---------------------------------------------------------------------
-#  Importer un preset de la page /configs (SIC)
-#  La page ne sait pas enregistrer les configs de SPT sur le disque : seulement en
-#  mémoire ("Appliquer") ou dans un preset (icône marque-page). Un preset contient
-#  TOUTES les configs telles qu'en mémoire, y compris ce que les mods (SVM, SAIN,
-#  Questing Bots...) y changent au démarrage : on montre les différences fichier
-#  par fichier et on ne garde que ce que la personne reconnaît.
-# ---------------------------------------------------------------------
-$script:SicFiles = @{ AIRDROP = 'airdrop'; BACKUP = 'backup'; BOT = 'bot'; BTR_DELIVERY = 'btrdelivery'; PMC = 'pmc'; CORE = 'core'; HEALTH = 'health'; HIDEOUT = 'hideout'
-  IN_RAID = 'inraid'; INSURANCE = 'insurance'; INVENTORY = 'inventory'; ITEM = 'item'; LOCALE = 'locale'; LOCATION = 'location'; LOOT = 'loot'; MATCH = 'match'; PLAYERSCAV = 'playerscav'
-  PMC_CHAT_RESPONSE = 'pmcchatresponse'; QUEST = 'quest'; RAGFAIR = 'ragfair'; REPAIR = 'repair'; SCAVCASE = 'scavcase'; TRADER = 'trader'; WEATHER = 'weather'
-  SEASONAL_EVENT = 'seasonalevents'; LOST_ON_DEATH = 'lostondeath'; GIFTS = 'gifts' }
-# Lit un preset (gros fichier : Windows PowerShell refuse ConvertFrom-Json au-delà de 2 Mo)
-# Renvoie @{ Name ; Configs = @{ HIDEOUT = <objet> ... } }
-function Read-SicPreset([string]$path) {
-  $txt = [IO.File]::ReadAllText($path)
-  $res = [pscustomobject]@{ Name = ''; Configs = [ordered]@{} }
-  if ($PSVersionTable.PSVersion.Major -ge 6) {
-    $o = $txt | ConvertFrom-Json
-    $res.Name = [string]$o.Name
-    foreach ($p in @($o.Configs.PSObject.Properties)) { $res.Configs[$p.Name] = $p.Value }
-    return $res
-  }
-  Add-Type -AssemblyName System.Web.Extensions
-  $ser = New-Object System.Web.Script.Serialization.JavaScriptSerializer
-  $ser.MaxJsonLength = [int]::MaxValue; $ser.RecursionLimit = 1000
-  $o = $ser.DeserializeObject($txt)
-  $res.Name = [string]$o['Name']
-  foreach ($k in @($o['Configs'].Keys)) { $res.Configs[$k] = ($ser.Serialize($o['Configs'][$k]) | ConvertFrom-Json) }
-  return $res
-}
-function Run-ImportSicPreset {
-  $dir = Join-Path $User 'config-presets'
-  $list = @(Get-ChildItem -LiteralPath $dir -File -Filter *.json -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | ForEach-Object {
-    $n = $_.BaseName; try { $head = [IO.File]::ReadAllText($_.FullName).Substring(0, [Math]::Min(600, $_.Length)); if ($head -match '"Name"\s*:\s*"([^"]*)"') { $n = $Matches[1] } } catch {}
-    [pscustomobject]@{ Path = $_.FullName; Name = $n; When = $_.LastWriteTime }
-  })
-  if (-not $list.Count) {
-    return ('~Yellow~' + (T 'Aucun preset. Sur la page /configs : fais tes changements, Appliquer, puis enregistre un preset (icône marque-page à côté du nom du preset), et reviens ici (I).' 'No preset. On the /configs page: make your changes, Apply, then save a preset (bookmark icon next to the preset name), and come back here (I).'))
-  }
-  $head = { Mods-Head; Ln "~Cyan~$([char]0x25A0) ~White~$(T 'Importer un preset de la page /configs' 'Import a /configs page preset')"; Ln }
-  $r = Show-List -Name 'sicpresets' -Head $head -Title (T 'Presets' 'Presets') -Items $list -Render { param($it, $i, $s) "~White~$(Pad $it.Name 36) ~DarkGray~$($it.When.ToString('dd/MM HH:mm'))" } -Footer @("$(KeyCap (T 'Entrée' 'Enter')) $(T 'importer' 'import')   $(KeyCap (T 'Échap' 'Esc')) $(T 'retour' 'back')")
-  if ($r.Key -ne 'ENTER') { return '' }
-  $pick = $list[$r.Index]
-  Page (T 'Importer un preset' 'Import a preset') 'sicimport'; Ln ("~Cyan~$(Spin) ~Gray~" + (T 'Lecture du preset et comparaison avec les fichiers...' 'Reading the preset and comparing with the files...')); Screen-End
-  try { $pr = Read-SicPreset $pick.Path } catch { return ('~Red~' + (T 'Preset illisible : ' 'Unreadable preset: ') + $_.Exception.Message) }
-  $found = @()
-  foreach ($id in @($pr.Configs.Keys)) {
-    $fn = $script:SicFiles[$id]
-    if (-not $fn -or "$fn.json" -eq 'http.json') { continue }
-    $fp = Join-Path $SptCfgDir "$fn.json"
-    $disk = Json-Read $fp
-    if ($null -eq $disk) { continue }
-    $all = Json-Diff $disk $pr.Configs[$id]
-    $d = @($all | Where-Object { $_.OldHas -and $_.NewHas })   # valeurs changées (pas les ajouts du sérialiseur)
-    if ($d.Count) { $found += [pscustomobject]@{ File = "$fn.json"; Path = $fp; Diff = $d } }
-  }
-  if (-not $found.Count) { return ("~Green~$($script:Ok) " + (T 'Ce preset ne change rien par rapport aux fichiers actuels.' 'This preset changes nothing compared to the current files.')) }
-  $keep = @()
-  $i = 0
-  foreach ($f in $found) {
-    $i++
-    Page ((T 'Importer « {0} »  ({1}/{2})' 'Import "{0}"  ({1}/{2})') -f $pick.Name, $i, $found.Count) 'sicimport'
-    Box-Top ("$($f.File)  -  " + ((T '{0} valeur(s) différente(s)' '{0} different value(s)') -f $f.Diff.Count))
-    foreach ($x in @($f.Diff | Select-Object -First 14)) { Box-Ln ("~Gray~$(Pad $x.Path 42) ~DarkGray~$(Pad (Json-Show $x.Old) 10) ~Gray~$([char]0x2192) ~Yellow~$(Json-Show $x.New)") }
-    if ($f.Diff.Count -gt 14) { Box-Ln ("~DarkGray~+ $($f.Diff.Count - 14)") }
-    Box-Bot
-    Ln ('~DarkGray~' + (T "Des différences que tu ne reconnais pas viennent sans doute d'un mod (SVM, SAIN, Questing Bots...) qui change les configs au démarrage : dans ce cas, réponds N." "Differences you don't recognise probably come from a mod (SVM, SAIN, Questing Bots...) that changes configs at startup: then answer N."))
-    if (Ask-YesNo (T 'Garder ces changements pour le groupe ?' 'Keep these changes for the group?')) { $keep += $f }
-  }
-  if (-not $keep.Count) { return ('~DarkGray~' + (T 'Rien importé.' 'Nothing imported.')) }
-  $res = Save-GroupChange {
-    foreach ($f in $keep) {
-      $c2 = Json-Read $f.Path
-      foreach ($x in $f.Diff) { Json-Set $c2 $x.Path $x.New }
-      Write-Utf8 $f.Path (Json-Text $c2)
-    }
-  }
-  $script:ImportSaved = $res.Ok
-  return $res.Text
-}
-
-# ---------------------------------------------------------------------
 #  Greed.exe (appli officielle de SVM) : ouverte sur le préréglage du groupe,
 #  puis tout ce qui y a été enregistré part au groupe à sa fermeture.
 #  Renvoie $null ou @{ Saved ; Text }
@@ -1607,6 +1523,7 @@ if (-not (Test-Path (Join-Path $Rt 'SPT.Server.exe'))) { Stop-WithMessage "SPT i
 
 switch ($Mode) {
   'Setup' {
+    Install-BundledMods
     Sync-Mods -Quiet | Out-Null
     Set-FikaForceIp (Get-MyIp)
     $first = @(Get-ChildItem -LiteralPath $Base -Recurse -File -ErrorAction SilentlyContinue).Count -eq 0

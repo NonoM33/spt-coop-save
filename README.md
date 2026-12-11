@@ -11,9 +11,9 @@ Raccourci **SPT Coop** sur le Bureau = tableau de bord :
 - `3` synchroniser / regler un conflit ;
 - `4` mods : marche sp-mod.com (recherche, installation en un clic avec dependances),
   activer / desactiver / supprimer / mettre a jour, pour tout le groupe ;
-- `5` reglages de partie (partages, via SVM) : XP, competences, niveau du marche, planque
-  (temps de construction, de fabrication, coffre scav, carburant) ; `A` avance = n'importe quelle
-  valeur SVM ; `G` ouvre Greed (l'appli SVM) sur le preset du groupe ; langue (par joueur) ;
+- `5` reglages de partie (partages, via SVM) : XP, competences, niveau du marche ; `A` avance =
+  n'importe quelle valeur SVM ; `G` ouvre Greed ; `W` ouvre la page `/configs` du serveur
+  (planque, raids, loot...) ; `C` edite les fichiers de config du serveur ; langue (par joueur) ;
 - `6` historique : revenir a une ancienne sauvegarde.
 
 Fonctionnement :
@@ -28,12 +28,11 @@ Fonctionnement :
   Chaque changement est decrit dans l'historique ("[Charles] reglages : construction x1 -> x0.1")
   et affiche sur le tableau de bord. Modifiable meme pendant qu'on heberge (touche `R`) :
   actif au prochain demarrage du serveur, redemarrage propose.
-- Reglages du serveur SPT (`SPT_Data/configs`) : la page web `http://127.0.0.1:6969/configs` ne sait
-  pas les enregistrer ("Appliquer" = en memoire, perdu au redemarrage). Dans SPT Coop > Reglages :
-  `C` edite les fichiers directement ; `I` importe un preset de la page (icone marque-page), en
-  montrant fichier par fichier ce qui change (un preset contient aussi ce que les mods changent
-  au demarrage). Les fichiers modifies sont partages (`save/spt-configs`, fusion champ par champ,
-  `http.json` jamais) et remis apres une mise a jour de SPT. Actif au prochain demarrage du serveur.
+- Reglages du serveur SPT (planque, raids, loot...) : page web `http://127.0.0.1:6969/configs` du
+  serveur de l'hote, bouton **Appliquer**. Le mod `SptCoopConfigPersist` (installe tout seul par
+  SPT Coop, source dans `tools/`) garde aussi sur le disque les valeurs changees (sinon SPT les
+  oublie au redemarrage), et la synchro les partage (`save/spt-configs`, fusion champ par champ,
+  `http.json` jamais). Ils sont remis apres une mise a jour de SPT. Presets de la page partages.
 - `host.lock` : qui heberge, avec un signe de vie toutes les 3 min (repris apres 15 min de silence).
 - `coop.json` : version de SPT et liste des mods du groupe (id, version, lien, dependances).
   Chaque PC installe / met a jour / retire tout seul pour coller a cette liste.

@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>SptCoopConfigPersist</AssemblyName>
+    <RootNamespace>SptCoop.ConfigPersist</RootNamespace>
+    <Version>1.0.0</Version>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+  <ItemGroup>
+    <Reference Include="$(SptRefs)/SPTarkov.Server.Core.dll" Private="false" />
+    <Reference Include="$(SptRefs)/SPTarkov.Server.Web.dll" Private="false" />
+    <Reference Include="$(SptRefs)/SPTarkov.DI.dll" Private="false" />
+    <Reference Include="$(SptRefs)/SPTarkov.Common.dll" Private="false" />
+    <Reference Include="$(SptRefs)/SemanticVersioning.dll" Private="false" />
+    <Reference Include="$(SptRefs)/0Harmony.dll" Private="false" />
+  </ItemGroup>
+</Project>

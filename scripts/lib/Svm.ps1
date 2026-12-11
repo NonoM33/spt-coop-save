@@ -66,6 +66,7 @@ function Svm-IsIntField([string]$path) { return [bool]$script:SvmIntFields[($pat
 
 # ---------------------------------------------------------------------
 #  Catalogue des réglages proposés dans SPT Coop (tous partagés)
+#  (la planque se règle sur la page /configs du serveur : voir SptCoopConfigPersist)
 #    Kind : mult (x2 = deux fois plus) | time (x0.1 = dix fois plus court) | level
 #    Git  : libellé court (sans accent) pour les messages de l'historique
 # ---------------------------------------------------------------------
@@ -73,10 +74,6 @@ $script:GroupSettings = @(
   [pscustomobject]@{ Id = 'xp';       Kind = 'mult';  Steps = $script:XpSteps;    Vanilla = 1.0; Path = $null;                           Git = 'XP';            Fr = "Multiplicateur d'XP";        En = 'XP multiplier';         HFr = 'XP de fin de raid (survie, MIA, mort, run-through)';            HEn = 'end-of-raid XP (survived, MIA, killed, run-through)' }
   [pscustomobject]@{ Id = 'skill';    Kind = 'mult';  Steps = $script:SkillSteps; Vanilla = 1.0; Path = $null;                           Git = 'competences';   Fr = 'Compétences';                En = 'Skills';                HFr = 'vitesse de progression des compétences et des armes';           HEn = 'skill and weapon mastery progression speed' }
   [pscustomobject]@{ Id = 'flea';     Kind = 'level'; Steps = $script:FleaSteps;  Vanilla = 15;  Path = $null;                           Git = 'marche niv.';   Fr = 'Marché dès le niveau';       En = 'Flea from level';       HFr = 'niveau pour acheter/vendre au marché (Tarkov : 15)';            HEn = 'level to buy/sell on the flea (Tarkov: 15)' }
-  [pscustomobject]@{ Id = 'build';    Kind = 'time';  Steps = $script:TimeSteps;  Vanilla = 1.0; Path = 'Hideout.HideoutConstMult';      Git = 'construction';  Fr = 'Temps de construction';      En = 'Construction time';     HFr = 'planque : durée de construction et d''amélioration des modules'; HEn = 'hideout: build and upgrade time of every module' }
-  [pscustomobject]@{ Id = 'craft';    Kind = 'time';  Steps = $script:TimeSteps;  Vanilla = 1.0; Path = 'Hideout.HideoutProdMult';       Git = 'fabrication';   Fr = 'Temps de fabrication';       En = 'Crafting time';         HFr = 'planque : durée des fabrications (atelier, labo, cuisine...)';  HEn = 'hideout: craft time (workbench, lab, nutrition unit...)' }
-  [pscustomobject]@{ Id = 'scavcase'; Kind = 'time';  Steps = $script:TimeSteps;  Vanilla = 1.0; Path = 'Hideout.ScavCaseTime';          Git = 'coffre scav';   Fr = 'Durée du coffre scav';       En = 'Scav case time';        HFr = 'planque : temps de retour du coffre scav';                      HEn = 'hideout: scav case return time' }
-  [pscustomobject]@{ Id = 'fuel';     Kind = 'mult';  Steps = $script:FuelSteps;  Vanilla = 1.0; Path = 'Hideout.FuelConsumptionRate';   Git = 'carburant';     Fr = 'Conso. de carburant';        En = 'Fuel consumption';      HFr = 'planque : vitesse à laquelle le générateur vide les bidons';    HEn = 'hideout: how fast the generator burns fuel' }
 )
 function Find-GroupSetting([string]$id) { foreach ($s in $script:GroupSettings) { if ($s.Id -eq $id) { return $s } }; return $null }
 
