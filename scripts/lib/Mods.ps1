@@ -328,13 +328,22 @@ function Get-ModWork {
   foreach ($m in $want.Values) { if (-not $state.ContainsKey($m.id)) { $ops += [pscustomobject]@{ Op = 'install'; Id = $m.id; Name = $m.name; Ver = $m.version; Mod = $m; Status = 'wait'; Err = '' } } }
   return [pscustomobject]@{ Ops = $ops; State = $state }
 }
-# l'archive d'un mod contient ses reglages par defaut : on remet les reglages partages
+# l'archive d'un mod contient ses reglages par defaut : on remet les reglages d'avant
+# l'installation ($snap = copie prise juste avant, y compris un changement pas encore
+# envoye, fait dans Greed par exemple) ; a defaut, la derniere version synchronisee.
 # (seulement pour les mods presents : pas de dossier fantome pour un mod retire)
-function Restore-SharedConfigs {
-  foreach ($k in (Get-Keys $Base)) {
-    if ($k -like 'profiles\*') { continue }
+function Snapshot-SharedConfigs([string]$snap) {
+  if (Test-Path -LiteralPath $snap) { Remove-Item -LiteralPath $snap -Recurse -Force }
+  foreach ($k in (Get-Keys $User)) { if ($k -notlike 'profiles\*') { Copy-Key $User $snap $k } }
+}
+function Restore-SharedConfigs([string]$snap) {
+  $all = @{}
+  foreach ($r in @($snap, $Base)) { if ($r -and (Test-Path -LiteralPath $r)) { foreach ($k in (Get-Keys $r)) { if ($k -notlike 'profiles\*') { $all[$k] = $true } } } }
+  foreach ($k in @($all.Keys)) {
     $top = ($k -split '\\')[0..1] -join '\'
-    if (Test-Path -LiteralPath (Join-Path $User $top)) { Copy-Key $Base $User $k }
+    if (-not (Test-Path -LiteralPath (Join-Path $User $top))) { continue }
+    if ($snap -and (Test-Path -LiteralPath (Join-Path $snap $k))) { Copy-Key $snap $User $k }
+    elseif (Test-Path -LiteralPath (Join-Path $Base $k)) { Copy-Key $Base $User $k }
   }
 }
 function Test-GameOrServer { [bool](Get-Process SPT.Server, EscapeFromTarkov -ErrorAction SilentlyContinue) }
@@ -359,6 +368,8 @@ function Sync-Mods([switch]$Quiet) {
   if (Test-GameOrServer) { return 'busy' }
   $ops = $w.Ops; $state = $w.State
   $ok = $true
+  $snap = Join-Path $Work 'reglages-avant-mods'
+  Snapshot-SharedConfigs $snap
   foreach ($o in $ops) {
     $o.Status = 'run'
     if (-not $Quiet) { Draw-ModOps $ops (T 'Mise à jour des mods du groupe' 'Updating the group mods') }
@@ -374,7 +385,8 @@ function Sync-Mods([switch]$Quiet) {
       $o.Status = 'err'; $o.Err = [string]$_.Exception.Message; $ok = $false
     }
   }
-  Restore-SharedConfigs
+  Restore-SharedConfigs $snap
+  Remove-Item -LiteralPath $snap -Recurse -Force -ErrorAction SilentlyContinue
   if (-not $Quiet) {
     Draw-ModOps $ops (T 'Mise à jour des mods du groupe' 'Updating the group mods')
     if ($ok) { Start-Sleep -Milliseconds 700 } else { Done-Key }
