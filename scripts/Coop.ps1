@@ -32,7 +32,8 @@ $LocalDir        = Join-Path $env:LOCALAPPDATA 'SPT-Coop'
 $LocalCfg        = Join-Path $LocalDir 'config.json'
 $AutosaveMinutes = 3
 $StaleMinutes    = 15     # sans signe de vie de l'hôte depuis 15 min -> on peut reprendre la main
-$ServerSaveSec   = 65     # SPT écrit les profils sur le disque toutes les 60 s
+$ServerSaveSec   = 3      # quitter le jeu par le menu (Quitter) fait enregistrer le profil tout de suite
+                          # par le serveur (client/game/logout) : 3 s suffisent pour qu'il soit écrit
 $Interactive     = ($Mode -eq 'Menu' -or $Mode -eq 'Host' -or $Mode -eq 'Join')
 
 . (Join-Path $PSScriptRoot 'lib\Ui.ps1')
@@ -642,7 +643,7 @@ function Wait-ServerUp($srv) {
     Start-Sleep 1; $i++
   }
 }
-# SPT écrit les profils toutes les 60 s : on lui laisse le temps après la fermeture du jeu
+# Le serveur enregistre le profil quand le jeu se ferme (Quitter) : on lui laisse 3 s pour l'écrire
 function Wait-ServerSaved($gameSeen) {
   if (-not $gameSeen) { return }
   $wait = $ServerSaveSec - [int]((Get-Date) - $gameSeen).TotalSeconds
@@ -719,7 +720,6 @@ function Host-Loop($srv) {
   }
   Page (T 'Fin de session' 'Session ended') 'ending'
   Ln ('~Cyan~' + (T 'Envoi de la sauvegarde sur GitHub...' 'Uploading the save to GitHub...')); Screen-End
-  Start-Sleep 2
   $r = Invoke-Sync -Policy LocalWins -Lock release -Msg 'fin de session'
   Page (T 'Fin de session' 'Session ended') 'ending'
   if ($r -eq 'ok') {
