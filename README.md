@@ -34,5 +34,8 @@ Fonctionnement :
   Une dependance (`auto`) part toute seule quand plus aucun mod n'en a besoin.
 - `hosts.json` : adresses Tailscale (reseau prive) de chaque hote.
 - `scripts/` : `Coop.ps1` + `lib/` (affichage, mods, SVM).
+- Mises a jour automatiques : les scripts sont dans ce depot. A chaque synchro, si `scripts/`
+  a change, la fenetre SPT Coop se relance toute seule sur la nouvelle version (un hebergement
+  en cours est repris, le serveur continue de tourner). Rien a reinstaller.
 
 Ne jamais mettre de mot de passe, cle ou jeton dans ce depot : il est public.

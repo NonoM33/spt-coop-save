@@ -18,8 +18,10 @@
 # =====================================================================
 param(
   [ValidateSet('Menu','Host','Join','Setup','Sync')][string]$Mode = 'Menu',
-  [ValidateSet('Ask','Auto','LocalWins','RemoteWins')][string]$Policy = 'Ask'
+  [ValidateSet('Ask','Auto','LocalWins','RemoteWins')][string]$Policy = 'Ask',
+  [switch]$Updated     # relancé tout seul après une mise à jour (voir Restart-IfUpdated)
 )
+$script:Self = $PSCommandPath
 
 $ErrorActionPreference = 'Continue'
 $ProgressPreference    = 'SilentlyContinue'
@@ -88,6 +90,28 @@ function Repo-Refresh {
   Git clean -q -fd | Out-Null
   return $true
 }
+# ---------------------------------------------------------------------
+#  Mise à jour automatique (OTA)
+#  Les scripts vivent dans le dépôt : chaque synchro les met à jour sur le disque.
+#  Si le dossier scripts\ a changé depuis le lancement, la fenêtre se relance
+#  toute seule sur la nouvelle version (sans rien perdre : un hébergement en cours
+#  est repris tel quel, le serveur SPT continue de tourner).
+# ---------------------------------------------------------------------
+function Get-CodeVersion { $v = @(GitOut rev-parse 'HEAD:scripts'); if ($v.Count -and $v[0]) { return [string]$v[0] }; return '' }
+function Restart-IfUpdated {
+  if (-not $script:CodeVersion -or -not $Interactive) { return }
+  $now = Get-CodeVersion
+  if (-not $now -or $now -eq $script:CodeVersion) { return }
+  Page (T 'Mise à jour' 'Update') 'update'
+  Ln ("~Cyan~$(Spin) ~Gray~" + (T 'Nouvelle version de SPT Coop : redémarrage de la fenêtre...' 'New SPT Coop version: restarting the window...'))
+  Screen-End
+  Start-Sleep 1
+  Cursor-On
+  $exe = (Get-Process -Id $PID).Path
+  & $exe -NoProfile -ExecutionPolicy Bypass -File $script:Self -Mode Menu -Updated
+  exit $LASTEXITCODE
+}
+
 function Commit-Push([string]$msg) {
   Git add -A | Out-Null
   if (Git diff --cached --quiet) { return 'nochange' }
@@ -97,6 +121,8 @@ function Commit-Push([string]$msg) {
   return 'offline'
 }
 function Literal([string]$key) { ':(literal)save/' + ($key -replace '\\', '/') }
+$script:CodeVersion = Get-CodeVersion   # version des scripts chargée dans cette fenêtre
+$script:StartedAt   = Get-Date
 
 # ---------------------------------------------------------------------
 #  Fichiers synchronisés (jamais : credentials, certificats, clé API Fika)
@@ -443,6 +469,10 @@ function Show-Dashboard {
 
   Screen-Begin 'dash'
   Logo ((T 'sauvegarde partagée  SPT {0}' 'shared save  SPT {0}') -f $SptVersion) "~DarkGray~$(T 'joueur' 'player') ~White~$Me"
+  if ($Updated -and ((Get-Date) - $script:StartedAt).TotalMinutes -lt 10) {
+    $what = @(GitOut log -1 '--format=%s' -- scripts)
+    Ln ("~Green~$($script:Ok) " + (T 'SPT Coop mis à jour' 'SPT Coop updated') + $(if ($what.Count -and $what[0]) { " ~DarkGray~: $(([string]$what[0]) -replace '^\[[^\]]*\]\s*', '')" } else { '' }))
+  }
   Ln
 
   # --- sauvegarde ---
@@ -643,6 +673,7 @@ function Host-Loop($srv) {
       if ($gameUp) { $gameSeen = Get-Date }
       if ((Get-Date) -ge $next) {
         Invoke-Sync -Policy LocalWins -Lock keep -Msg 'sauvegarde auto' | Out-Null
+        Restart-IfUpdated     # la nouvelle fenêtre reprend l'hébergement (Recover-IfNeeded)
         $next = (Get-Date).AddMinutes($AutosaveMinutes)
       }
       Show-HostPanel $next $gameUp $note
@@ -1332,6 +1363,7 @@ function Run-Menu {
     if (Get-Process SPT.Server -ErrorAction SilentlyContinue) { Repo-Refresh | Out-Null; Set-SyncResult 'server' | Out-Null }
     else {
       Invoke-Sync -Policy Auto -Msg 'synchro' | Out-Null
+      Restart-IfUpdated
       if (@((Get-ModWork).Ops).Count -and -not (Test-GameOrServer)) { Apply-Mods | Out-Null }
     }
     Show-Dashboard
