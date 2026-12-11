@@ -334,11 +334,11 @@ function Get-ModWork {
 # (seulement pour les mods presents : pas de dossier fantome pour un mod retire)
 function Snapshot-SharedConfigs([string]$snap) {
   if (Test-Path -LiteralPath $snap) { Remove-Item -LiteralPath $snap -Recurse -Force }
-  foreach ($k in (Get-Keys $User)) { if ($k -notlike 'profiles\*') { Copy-Key $User $snap $k } }
+  foreach ($k in (Get-Keys $User)) { if ($k -notlike 'profiles\*' -and -not (Is-SptCfgKey $k)) { Copy-Key $User $snap $k } }
 }
 function Restore-SharedConfigs([string]$snap) {
   $all = @{}
-  foreach ($r in @($snap, $Base)) { if ($r -and (Test-Path -LiteralPath $r)) { foreach ($k in (Get-Keys $r)) { if ($k -notlike 'profiles\*') { $all[$k] = $true } } } }
+  foreach ($r in @($snap, $Base)) { if ($r -and (Test-Path -LiteralPath $r)) { foreach ($k in (Get-Keys $r)) { if ($k -notlike 'profiles\*' -and -not (Is-SptCfgKey $k)) { $all[$k] = $true } } } }
   foreach ($k in @($all.Keys)) {
     $top = ($k -split '\\')[0..1] -join '\'
     if (-not (Test-Path -LiteralPath (Join-Path $User $top))) { continue }

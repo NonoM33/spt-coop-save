@@ -28,6 +28,11 @@ Fonctionnement :
   Chaque changement est decrit dans l'historique ("[Charles] reglages : construction x1 -> x0.1")
   et affiche sur le tableau de bord. Modifiable meme pendant qu'on heberge (touche `R`) :
   actif au prochain demarrage du serveur, redemarrage propose.
+- Reglages du serveur SPT (page web `http://127.0.0.1:6969/configs`, touche `W` dans Reglages) :
+  bouton **Enregistrer sur le disque** = partage avec le groupe (`save/spt-configs`, fusion champ
+  par champ). "Appliquer au runtime" seul ne dure que jusqu'au prochain redemarrage du serveur.
+  Seuls les fichiers modifies sont partages (`http.json` jamais) ; apres une mise a jour de SPT,
+  les reglages du groupe sont remis automatiquement. Les presets de cette page sont partages aussi.
 - `host.lock` : qui heberge, avec un signe de vie toutes les 3 min (repris apres 15 min de silence).
 - `coop.json` : version de SPT et liste des mods du groupe (id, version, lien, dependances).
   Chaque PC installe / met a jour / retire tout seul pour coller a cette liste.

@@ -134,7 +134,43 @@ $SyncFiles = @(
   'mods\Solarint-SAIN-ServerMod\CoreOverrides.json',
   'mods\[SVM] Server Value Modifier\Loader\loader.json'
 )
-$SyncDirs = @('mods\[SVM] Server Value Modifier\Presets')
+$SyncDirs = @('mods\[SVM] Server Value Modifier\Presets', 'config-presets')   # config-presets : presets de la page /configs (SIC)
+
+# ---------------------------------------------------------------------
+#  Réglages du serveur SPT (SPT_Data\configs : ce que change la page web
+#  http://127.0.0.1:6969/configs avec "Enregistrer sur le disque").
+#  Clé "spt-configs\hideout.json" : dans SPT_Data\configs sur ce PC, dans
+#  save\spt-configs sur GitHub. Seuls les fichiers que quelqu'un a modifiés
+#  sont partagés ; les autres restent ceux d'origine de SPT.
+#  "Modifié" = écrit après l'installation de SPT (les fichiers d'origine ont
+#  tous la date d'installation). Une mise à jour de SPT qui remet les fichiers
+#  d'origine ne fait donc pas perdre les réglages du groupe : ils sont remis.
+# ---------------------------------------------------------------------
+$SptCfgDir  = Join-Path $Rt 'SPT_Data\configs'
+$SptCfgKey  = 'spt-configs\'
+$SptCfgSkip = @('http.json')      # réseau : propre à chaque PC
+function Is-SptCfgKey([string]$k) { return $k.StartsWith($SptCfgKey) }
+# chemin d'un fichier synchronisé : sous user\ (ou save\, base\...), sauf les réglages serveur de ce PC
+function Key-Path([string]$root, [string]$key) {
+  if ($root -eq $User -and (Is-SptCfgKey $key)) { return (Join-Path $SptCfgDir $key.Substring($SptCfgKey.Length)) }
+  return (Join-Path $root $key)
+}
+$script:SptInstallTime = $null
+function SptCfg-InstallTime {
+  # date la plus fréquente (à la minute) des fichiers de config = date d'installation de SPT
+  if ($script:SptInstallTime) { return $script:SptInstallTime }
+  $files = @(Get-ChildItem -LiteralPath $SptCfgDir -File -Filter *.json -ErrorAction SilentlyContinue)
+  if (-not $files.Count) { return $null }
+  $g = $files | Group-Object { $_.LastWriteTime.ToString('yyyyMMddHHmm') } | Sort-Object Count -Descending | Select-Object -First 1
+  $script:SptInstallTime = [datetime]::ParseExact($g.Name, 'yyyyMMddHHmm', $null).AddMinutes(1)
+  return $script:SptInstallTime
+}
+function SptCfg-IsEdited($file) { $t = SptCfg-InstallTime; return [bool]($t -and $file.LastWriteTime -gt $t.AddMinutes(2)) }
+function SptCfg-IsPristine([string]$key) {
+  $p = Key-Path $User $key
+  if (-not (Test-Path -LiteralPath $p)) { return $false }
+  return (-not (SptCfg-IsEdited (Get-Item -LiteralPath $p)))
+}
 
 function Get-Keys([string]$root) {
   $k = New-Object System.Collections.Generic.List[string]
@@ -145,23 +181,35 @@ function Get-Keys([string]$root) {
     $p = Join-Path $root $d
     if (Test-Path -LiteralPath $p) { Get-ChildItem -LiteralPath $p -File | ForEach-Object { $k.Add("$d\" + $_.Name) } }
   }
+  if ($root -eq $User) {
+    # réglages serveur de ce PC : déjà partagés, ou modifiés ici
+    foreach ($f in @(Get-ChildItem -LiteralPath $SptCfgDir -File -Filter *.json -ErrorAction SilentlyContinue)) {
+      if ($SptCfgSkip -contains $f.Name) { continue }
+      $kk = $SptCfgKey + $f.Name
+      if ((Test-Path -LiteralPath (Join-Path $Save $kk)) -or (Test-Path -LiteralPath (Join-Path $Base $kk)) -or (SptCfg-IsEdited $f)) { $k.Add($kk) }
+    }
+  } else {
+    $p = Join-Path $root 'spt-configs'
+    if (Test-Path -LiteralPath $p) { Get-ChildItem -LiteralPath $p -File -Filter *.json | Where-Object { $SptCfgSkip -notcontains $_.Name } | ForEach-Object { $k.Add($SptCfgKey + $_.Name) } }
+  }
   return , $k
 }
 function Get-Hash([string]$root, [string]$key) {
-  $p = Join-Path $root $key
+  $p = Key-Path $root $key
   if (Test-Path -LiteralPath $p) { (Get-FileHash -LiteralPath $p -Algorithm SHA1).Hash } else { $null }
 }
 function Copy-Key([string]$fromRoot, [string]$toRoot, [string]$key) {
-  $src = Join-Path $fromRoot $key; $dst = Join-Path $toRoot $key
+  $src = Key-Path $fromRoot $key; $dst = Key-Path $toRoot $key
   if (Test-Path -LiteralPath $src) {
     [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($dst)) | Out-Null
     Copy-Item -LiteralPath $src -Destination $dst -Force
   } elseif (Test-Path -LiteralPath $dst) {
+    if ($toRoot -eq $User -and (Is-SptCfgKey $key)) { return }   # jamais supprimer un fichier de config de SPT
     Remove-Item -LiteralPath $dst -Force
   }
 }
 function Backup-Local($keys) {
-  $todo = @($keys | Where-Object { $_ -and (Test-Path -LiteralPath (Join-Path $User $_)) })
+  $todo = @($keys | Where-Object { $_ -and (Test-Path -LiteralPath (Key-Path $User $_)) })
   if ($todo.Count -eq 0) { return }
   $d = Join-Path $Backups (Get-Date -Format 'yyyyMMdd-HHmmss')
   foreach ($k in $todo) { Copy-Key $User $d $k }
@@ -179,6 +227,9 @@ function Get-SyncPlan {
   foreach ($k in @($all.Keys)) {
     $l = Get-Hash $User $k; $r = Get-Hash $Save $k; $b = Get-Hash $Base $k
     if ($l -eq $r) { continue }
+    # fichier de config SPT d'origine ici (installation ou mise à jour de SPT) alors que le groupe
+    # en a une version réglée : on remet celle du groupe
+    if ((Is-SptCfgKey $k) -and $r -and (SptCfg-IsPristine $k)) { $plan.Pull += $k; continue }
     if ($l -eq $b) { $plan.Pull += $k; continue }        # seul GitHub a changé
     if ($r -eq $b) { $plan.Push += $k; continue }        # seul ce PC a changé
     $plan.Conflicts += $k                                 # les deux ont changé
@@ -288,18 +339,31 @@ function Set-SyncResult([string]$state, $left = @()) {
 # ---------------------------------------------------------------------
 function Get-JsonMerge([string]$k) {
   if ($k -like 'profiles\*' -or -not $k.EndsWith('.json')) { return $null }
-  $b = Json-Read (Join-Path $Base $k); $l = Json-Read (Join-Path $User $k); $r = Json-Read (Join-Path $Save $k)
+  $b = Json-Read (Join-Path $Base $k); $l = Json-Read (Key-Path $User $k); $r = Json-Read (Join-Path $Save $k)
+  if ($null -eq $b -and (Is-SptCfgKey $k)) { $b = $r }    # 1re fois : les changements faits ici passent devant
   if ($null -eq $b -or $null -eq $l -or $null -eq $r) { return $null }
   return (Json-Merge3 $b $l $r)
 }
 function Write-JsonMerge([string]$k, $m) {
-  if (Is-SvmKey $k) { foreach ($x in (Describe-SvmChange $k (Json-Read (Join-Path $Save $k)) $m.Result '' (Svm-PresetName $User))) { [void]$script:SyncDesc.Add($x) } }
+  Add-ChangeDesc $k (Json-Read (Join-Path $Save $k)) $m.Result
   Backup-Local @($k)
   $txt = Json-Text $m.Result
   foreach ($root in @($User, $Save)) {
-    $p = Join-Path $root $k
+    $p = Key-Path $root $k
     [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($p)) | Out-Null
     Write-Utf8 $p $txt
+  }
+}
+# ce qui change dans un réglage (SVM ou config serveur), pour l'historique
+function Add-ChangeDesc([string]$k, $old, $new) {
+  if (Is-SvmKey $k) { foreach ($x in (Describe-SvmChange $k $old $new '' (Svm-PresetName $User))) { [void]$script:SyncDesc.Add($x) }; return }
+  if (Is-SptCfgKey $k) {
+    $name = ($k -split '\\')[-1] -replace '\.json$', ''
+    if ($null -eq $old) { [void]$script:SyncDesc.Add("serveur $name partage"); return }
+    $d = @(Json-Diff $old $new | Where-Object { $_.OldHas -and $_.NewHas })
+    foreach ($x in ($d | Select-Object -First 3)) { [void]$script:SyncDesc.Add("$name.$($x.Path) $(Json-Show $x.Old) -> $(Json-Show $x.New)") }
+    if ($d.Count -gt 3) { [void]$script:SyncDesc.Add("$name +$($d.Count - 3)") }
+    if (-not $d.Count) { [void]$script:SyncDesc.Add("serveur $name") }
   }
 }
 $script:SyncDesc = New-Object System.Collections.ArrayList
@@ -352,9 +416,10 @@ function Invoke-Sync([string]$Policy = 'Auto', [string]$Lock = '', [string]$Msg 
 
     Backup-Local $pull
     foreach ($k in $pull) { Copy-Key $Save $User $k }
+    if ($serverUp -and @($pull | Where-Object { (Is-SvmKey $_) -or (Is-SptCfgKey $_) }).Count) { $script:PendingRestart = $true }
     foreach ($k in $push) {
       # réglages SVM changés sur ce PC (SPT Coop, Greed, à la main...) : on dit quoi dans l'historique
-      if (Is-SvmKey $k) { foreach ($x in (Describe-SvmChange $k (Json-Read (Join-Path $Save $k)) (Json-Read (Join-Path $User $k)) '' (Svm-PresetName $User))) { [void]$script:SyncDesc.Add($x) } }
+      if ((Is-SvmKey $k) -or (Is-SptCfgKey $k)) { Add-ChangeDesc $k (Json-Read (Join-Path $Save $k)) (Json-Read (Key-Path $User $k)) }
       Copy-Key $User $Save $k
     }
     switch ($Lock) {
@@ -413,7 +478,7 @@ function Resolve-Conflicts($keys) {
       Write-JsonMerge $k $jm
       continue
     }
-    $lp = Join-Path $User $k; $rp = Join-Path $Save $k
+    $lp = Key-Path $User $k; $rp = Join-Path $Save $k
     $li = if ($isProfile) { Get-ProfileInfo $lp } else { $null }
     $ri = if ($isProfile) { Get-ProfileInfo $rp } else { $null }
     $gl = @(GitOut log -1 '--format=%an|%cd' '--date=format:%d/%m %H:%M' -- (Literal $k))
@@ -538,6 +603,8 @@ function Show-Dashboard {
     }
   } else { Box-Ln ("~DarkGray~XP ~White~x1   ~DarkGray~$(T '(SVM absent : réglages vanilla)' '(SVM missing: vanilla settings)')") }
   $mTxt = "~DarkGray~mods ~White~$(@($mods | Where-Object { $_.enabled }).Count) " + $(if ($pending) { "~Yellow~(+$pending)" } else { "~Green~$($script:Ok)" })
+  $nCfg = @(Get-ChildItem -LiteralPath (Join-Path $Save 'spt-configs') -File -Filter *.json -ErrorAction SilentlyContinue).Count
+  if ($nCfg) { $mTxt += "    ~DarkGray~$(T 'config serveur' 'server config') ~White~$nCfg $(T 'fichier(s)' 'file(s)')" }
   $tTxt = if ($ip) { "~DarkGray~Tailscale ~Green~$($script:Dot) $ip" } else { "~DarkGray~Tailscale ~Red~$($script:Dot) $(T 'déconnecté' 'disconnected')" }
   Box-Ln "$mTxt    $tTxt"
   Box-Bot
@@ -553,7 +620,7 @@ function Show-Dashboard {
 
 # dernier changement de réglages envoyé par quelqu'un (message de l'historique GitHub)
 function Get-LastSettingsChange {
-  $l = @(GitOut log -1 '--grep=reglages' '--format=%an|%ct|%s' -- ':(literal)save/mods/[SVM] Server Value Modifier')
+  $l = @(GitOut log -1 '--grep=reglages' '--format=%an|%ct|%s' -- ':(literal)save/mods/[SVM] Server Value Modifier' ':(literal)save/spt-configs')
   if (-not $l.Count -or -not $l[0]) { return $null }
   $p = ([string]$l[0]) -split '\|', 3
   if ($p.Count -lt 3) { return $null }
@@ -1130,6 +1197,19 @@ function Save-GroupChange([scriptblock]$Apply, [switch]$NoPreSync) {
   return [pscustomobject]@{ Ok = $true; Text = "~Green~$($script:Ok) " + (T 'Envoyé au groupe : ' 'Sent to the group: ') + "~White~$what" }
 }
 
+# Page /configs (SIC) du serveur qui tourne : ici, ou chez celui qui héberge
+function Open-SptConfigsPage {
+  $url = $null
+  if (Get-Process SPT.Server -ErrorAction SilentlyContinue) { $url = "http://127.0.0.1:$Port/configs" }
+  else {
+    $l = Get-Lock
+    if ($l -and $l.host -ne $Me -and (Lock-IsFresh $l)) { $ip = (Get-Hosts).($l.host); if ($ip) { $url = "http://$($ip):$Port/configs" } }
+  }
+  if (-not $url) { return '~Yellow~' + (T "Aucun serveur ne tourne : lance la partie (1), puis W pour ouvrir la page." 'No server running: start the game (1), then W to open the page.') }
+  try { Start-Process $url } catch { return '~Red~' + $_.Exception.Message }
+  return '~Gray~' + (T 'Page ouverte. Change ce que tu veux, puis clique ~White~Enregistrer sur le disque~Gray~ (icône dossier) : c''est partagé avec le groupe à la synchro, et actif au prochain démarrage du serveur (ou aussi tout de suite avec ~White~Appliquer au runtime~Gray~).' 'Page opened. Change what you want, then click ~White~Save to disk~Gray~ (folder icon): shared with the group on sync, active on next server start (or right away with ~White~Apply to runtime~Gray~ too).')
+}
+
 function Run-Settings([switch]$Hosting) {
   $saved = $false
   $svm = [bool](Svm-Installed)
@@ -1171,6 +1251,7 @@ function Run-Settings([switch]$Hosting) {
     Ln
     Ln ("$(KeyCap ([string][char]0x2191 + [char]0x2193)) $(T 'choisir' 'select')  $(KeyCap ([string][char]0x2190 + [char]0x2192)) $(T 'changer' 'change')  $(KeyCap (T 'Entrée' 'Enter')) ~White~$(T 'enregistrer' 'save')" + $(if ($dirty.Count) { " ~Yellow~($($dirty.Count))" } else { '' }) + "~Gray~  $(KeyCap (T 'Échap' 'Esc')) $(T 'retour' 'back')")
     Ln ("$(KeyCap 'A') $(T 'avancé : toutes les valeurs SVM' 'advanced: every SVM value')   $(KeyCap 'G') $(T 'ouvrir Greed (appli SVM)' 'open Greed (SVM app)')")
+    Ln ("$(KeyCap 'W') $(T 'page web du serveur SPT (/configs)' 'SPT server web page (/configs)')  ~DarkGray~$(T 'partagé si tu cliques' 'shared if you click') ~White~$(T 'Enregistrer sur le disque' 'Save to disk')")
     Ln ('~DarkGray~' + (Settings-When))
     Screen-End
     $k = Read-Key
@@ -1180,6 +1261,7 @@ function Run-Settings([switch]$Hosting) {
       'DOWN'  { if ($row -lt $nRows - 1) { $row++ } }
       'LEFT'  { if ($cur) { if ($svm) { $work[$cur.Id] = Step-Move $cur.Steps $work[$cur.Id] -1 } } else { $lang = $(if ($lang -eq 'fr') { 'en' } else { 'fr' }) } }
       'RIGHT' { if ($cur) { if ($svm) { $work[$cur.Id] = Step-Move $cur.Steps $work[$cur.Id] 1 } } else { $lang = $(if ($lang -eq 'fr') { 'en' } else { 'fr' }) } }
+      'W'     { $msg = Open-SptConfigsPage }
       'A'     { if ($svm) { if (Run-SvmAdvanced) { $saved = $true }; $orig = & $load; $work = & $load } else { $msg = '~Yellow~' + (T 'SVM n''est pas installé (Mods > ajouter).' 'SVM is not installed (Mods > add).') } }
       'G'     { if ($svm) { $r = Run-Greed; if ($r) { $msg = $r.Text; if ($r.Saved) { $saved = $true } }; $orig = & $load; $work = & $load } else { $msg = '~Yellow~' + (T 'SVM n''est pas installé (Mods > ajouter).' 'SVM is not installed (Mods > add).') } }
       'ESC'   {
