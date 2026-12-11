@@ -2,7 +2,8 @@
 #  SPT Coop v3 - tableau de bord de la sauvegarde partagée (dépôt GitHub)
 #
 #  Menu  : état de la save, qui héberge, jouer / rejoindre / mods / réglages
-#  Host  : héberger (solo ou coop), sauvegarde auto toutes les 3 min
+#  Host  : héberger (solo ou coop), sauvegarde auto toutes les 3 min,
+#          réglages de partie (R) avec redémarrage du serveur pour les appliquer
 #  Join  : rejoindre la partie de l'hôte
 #  Setup : préparation (utilisé par l'installateur)
 #  Sync  : synchronise une fois et quitte
@@ -10,7 +11,9 @@
 #  Synchro "à 3 versions" pour chaque fichier (profil, réglage de mod) :
 #    ce PC  /  GitHub  /  base = dernière version synchronisée sur ce PC
 #    - un seul côté a changé  -> appliqué automatiquement
-#    - les deux ont changé    -> CONFLIT : on demande quelle version garder
+#    - les deux ont changé    -> réglage (JSON) : fusion champ par champ, on ne demande
+#                                que si la MÊME valeur a changé des deux côtés ;
+#                                profil : CONFLIT, on demande quelle version garder
 #  Rien n'est perdu : backups locaux + historique GitHub.
 # =====================================================================
 param(
@@ -31,6 +34,7 @@ $ServerSaveSec   = 65     # SPT écrit les profils sur le disque toutes les 60 s
 $Interactive     = ($Mode -eq 'Menu' -or $Mode -eq 'Host' -or $Mode -eq 'Join')
 
 . (Join-Path $PSScriptRoot 'lib\Ui.ps1')
+. (Join-Path $PSScriptRoot 'lib\Json.ps1')
 
 function Write-Utf8([string]$path, [string]$text) { [IO.File]::WriteAllText($path, $text, (New-Object Text.UTF8Encoding $false)) }
 function Stop-WithMessage([string]$t) {
@@ -252,6 +256,28 @@ function Set-SyncResult([string]$state, $left = @()) {
   return $state
 }
 
+# ---------------------------------------------------------------------
+#  Réglages (JSON) modifiés des deux côtés : fusion champ par champ
+# ---------------------------------------------------------------------
+function Get-JsonMerge([string]$k) {
+  if ($k -like 'profiles\*' -or -not $k.EndsWith('.json')) { return $null }
+  $b = Json-Read (Join-Path $Base $k); $l = Json-Read (Join-Path $User $k); $r = Json-Read (Join-Path $Save $k)
+  if ($null -eq $b -or $null -eq $l -or $null -eq $r) { return $null }
+  return (Json-Merge3 $b $l $r)
+}
+function Write-JsonMerge([string]$k, $m) {
+  if (Is-SvmKey $k) { foreach ($x in (Describe-SvmChange $k (Json-Read (Join-Path $Save $k)) $m.Result '' (Svm-PresetName $User))) { [void]$script:SyncDesc.Add($x) } }
+  Backup-Local @($k)
+  $txt = Json-Text $m.Result
+  foreach ($root in @($User, $Save)) {
+    $p = Join-Path $root $k
+    [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($p)) | Out-Null
+    Write-Utf8 $p $txt
+  }
+}
+$script:SyncDesc = New-Object System.Collections.ArrayList
+$script:SettingsPushed = ''
+
 function Invoke-Sync([string]$Policy = 'Auto', [string]$Lock = '', [string]$Msg = 'synchro') {
   $serverUp = [bool](Get-Process SPT.Server -ErrorAction SilentlyContinue)
   for ($try = 0; $try -lt 4; $try++) {
@@ -260,6 +286,18 @@ function Invoke-Sync([string]$Policy = 'Auto', [string]$Lock = '', [string]$Msg 
     if ($Lock -eq 'take' -and $cur -and $cur.host -ne $Me -and $cur.host -ne $script:ForceFrom) { return (Set-SyncResult 'locked') }
     $plan = Get-SyncPlan
     $pull = @($plan.Pull); $push = @($plan.Push); $conf = @($plan.Conflicts); $left = @()
+    $script:SyncDesc.Clear(); $script:SettingsPushed = ''
+    # un réglage changé ici ET sur GitHub : on garde les deux changements s'ils ne touchent pas
+    # les mêmes valeurs ; même valeur changée des deux côtés -> l'hôte (LocalWins) ou la question (Ask)
+    $prefer = switch ($Policy) { 'LocalWins' { 'local' } 'RemoteWins' { 'remote' } default { $null } }
+    $keepConf = @()
+    foreach ($k in $conf) {
+      $m = Get-JsonMerge $k
+      if (-not $m -or ($m.Conflicts.Count -gt 0 -and -not $prefer)) { $keepConf += $k; continue }
+      Json-ApplyPrefer $m $prefer
+      Write-JsonMerge $k $m
+    }
+    $conf = $keepConf
     switch ($Policy) {
       'LocalWins'  {
         # l'hôte fait foi pour ce qu'il a modifié ; ce que les autres ont changé (et pas lui) est récupéré,
@@ -287,13 +325,21 @@ function Invoke-Sync([string]$Policy = 'Auto', [string]$Lock = '', [string]$Msg 
 
     Backup-Local $pull
     foreach ($k in $pull) { Copy-Key $Save $User $k }
-    foreach ($k in $push) { Copy-Key $User $Save $k }
+    foreach ($k in $push) {
+      # réglages SVM changés sur ce PC (SPT Coop, Greed, à la main...) : on dit quoi dans l'historique
+      if (Is-SvmKey $k) { foreach ($x in (Describe-SvmChange $k (Json-Read (Join-Path $Save $k)) (Json-Read (Join-Path $User $k)) '' (Svm-PresetName $User))) { [void]$script:SyncDesc.Add($x) } }
+      Copy-Key $User $Save $k
+    }
     switch ($Lock) {
       'take'    { Write-Lock; Update-HostsFile }
       'keep'    { if (-not $cur -or $cur.host -eq $Me) { Write-Lock } }
       'release' { if ($cur -and $cur.host -eq $Me) { Remove-Item $LockFile -Force } }
     }
-    $r = Commit-Push "[$Me] $Msg"
+    $script:SettingsPushed = Join-Changes $script:SyncDesc
+    $m = $Msg
+    if ($script:SettingsPushed) { $m = $(if ($Msg -eq 'reglages') { "reglages : $($script:SettingsPushed)" } else { "$Msg - reglages : $($script:SettingsPushed)" }) }
+    elseif ($Msg -eq 'reglages') { $m = 'synchro' }
+    $r = Commit-Push "[$Me] $m"
     if ($r -eq 'ok' -or $r -eq 'nochange') {
       Update-Base $left
       if ($left.Count -gt 0) { return (Set-SyncResult 'conflict' $left) }
@@ -314,6 +360,32 @@ function Resolve-Conflicts($keys) {
   foreach ($k in $keys) {
     $i++
     $isProfile = $k -like 'profiles\*'
+    $jm = if (-not $isProfile) { Get-JsonMerge $k } else { $null }
+    if ($jm -and $jm.Conflicts.Count) {
+      # réglage : tout ce qui ne se chevauche pas est déjà fusionné, on ne demande que pour ces valeurs-là
+      $gl = @(GitOut log -1 '--format=%an' -- (Literal $k)); $rWho = if ($gl.Count -and $gl[0]) { [string]$gl[0] } else { 'GitHub' }
+      Page ((T 'Réglage changé des deux côtés  ({0}/{1})' 'Setting changed on both sides  ({0}/{1})') -f $i, $n) 'conflict'
+      Ln ((T '~White~{0}~Gray~ : ces valeurs ont été changées ici ET par ~White~{1}~Gray~.' '~White~{0}~Gray~: these values were changed here AND by ~White~{1}~Gray~.') -f ($k -replace '^mods\\', ''), $rWho)
+      Ln ('~DarkGray~' + (T 'Les autres changements des deux côtés sont gardés automatiquement.' 'All other changes from both sides are kept automatically.'))
+      Ln
+      Box-Top (T 'Valeurs en conflit' 'Conflicting values')
+      Box-Ln ("~DarkGray~$(Pad (T 'réglage' 'setting') 40) $(Pad '1 GitHub' 13) 2 $(T 'ce PC' 'this PC')")
+      foreach ($c in @($jm.Conflicts | Select-Object -First 10)) {
+        $lbl = $c.Path; foreach ($gsx in $script:GroupSettings) { if ($gsx.Path -eq $c.Path) { $lbl = T $gsx.Fr $gsx.En } }
+        Box-Ln ("~Gray~$(Pad $lbl 40) ~Cyan~$(Pad $(if ($c.RemoteHas) { Json-Show $c.Remote } else { '-' }) 13) ~Yellow~$(if ($c.LocalHas) { Json-Show $c.Local } else { '-' })")
+      }
+      if ($jm.Conflicts.Count -gt 10) { Box-Ln ("~DarkGray~+ $($jm.Conflicts.Count - 10)") }
+      Box-Bot
+      Ln ("$(KeyCap '1') $(T 'garder GitHub' 'keep GitHub')    $(KeyCap '2') $(T 'garder ce PC' 'keep this PC')    $(KeyCap (T 'Échap' 'Esc')) $(T 'annuler' 'cancel')")
+      Screen-End
+      $a = $null
+      while (-not $a) { switch (Read-Key) { '1' { $a = 'remote' } '2' { $a = 'local' } 'ESC' { $a = 'A' } } }
+      Screen-Reset
+      if ($a -eq 'A') { return $null }
+      Json-ApplyPrefer $jm $a
+      Write-JsonMerge $k $jm
+      continue
+    }
     $lp = Join-Path $User $k; $rp = Join-Path $Save $k
     $li = if ($isProfile) { Get-ProfileInfo $lp } else { $null }
     $ri = if ($isProfile) { Get-ProfileInfo $rp } else { $null }
@@ -365,7 +437,7 @@ function Show-Dashboard {
   $script:OtherHost = $null
   $l = Get-Lock
   $ip = Get-MyIp
-  $rates = Get-Rates
+  $gs = Get-GroupSettings
   $mods = @(); try { $mods = Get-Mods (Read-Coop) } catch {}
   $pending = @((Get-ModWork).Ops).Count
 
@@ -422,11 +494,20 @@ function Show-Dashboard {
   }
   Box-Bot
   # --- groupe ---
-  Box-Top (T 'GROUPE' 'GROUP') 'DarkCyan'
-  $xpTxt = if ($rates.Ok) { "~DarkGray~XP ~White~$(Fmt-Mult $rates.Xp)    ~DarkGray~$(T 'compétences' 'skills') ~White~$(Fmt-Mult $rates.Skill)    ~DarkGray~$(T 'marché dès le niveau' 'flea from level') ~White~$($rates.Flea)" } else { "~DarkGray~XP ~White~x1" }
+  Box-Top (T 'GROUPE' 'GROUP') 'DarkCyan' $(if ($gs.Ok -and $gs.Preset -ne 'SPT-Coop') { "~DarkGray~preset ~White~$($gs.Preset)" } else { '' })
+  $v = $gs.Values
+  $val = { param($id) $s = Find-GroupSetting $id; $c = if ([Math]::Abs($v[$id] - $s.Vanilla) -gt 1e-6) { 'Yellow' } else { 'White' }; "~$c~$(Fmt-Setting $s $v[$id] -Short)" }
+  if ($gs.Ok) {
+    Box-Ln ("~DarkGray~XP $(& $val 'xp')    ~DarkGray~$(T 'compétences' 'skills') $(& $val 'skill')    ~DarkGray~$(T 'marché dès le niveau' 'flea from level') $(& $val 'flea')")
+    Box-Ln ("~DarkGray~$(T 'planque :' 'hideout:') $(T 'construction' 'build') $(& $val 'build')  ~DarkGray~$(T 'fabric.' 'craft') $(& $val 'craft')  ~DarkGray~scav $(& $val 'scavcase')  ~DarkGray~$(T 'carbu.' 'fuel') $(& $val 'fuel')")
+    $lc = Get-LastSettingsChange
+    if ($lc) {
+      $fresh = ((Get-Date) - $lc.When).TotalMinutes -lt 30
+      Box-Ln ($(if ($fresh) { "~Yellow~$([char]0x2605) " } else { '~DarkGray~' }) + ((T '{0} a changé {1} : ' '{0} changed {1}: ') -f "~White~$($lc.Who)~$(if ($fresh) { 'Yellow' } else { 'DarkGray' })~", (Ago $lc.When)) + "~Gray~$($lc.What)")
+    }
+  } else { Box-Ln ("~DarkGray~XP ~White~x1   ~DarkGray~$(T '(SVM absent : réglages vanilla)' '(SVM missing: vanilla settings)')") }
   $mTxt = "~DarkGray~mods ~White~$(@($mods | Where-Object { $_.enabled }).Count) " + $(if ($pending) { "~Yellow~(+$pending)" } else { "~Green~$($script:Ok)" })
   $tTxt = if ($ip) { "~DarkGray~Tailscale ~Green~$($script:Dot) $ip" } else { "~DarkGray~Tailscale ~Red~$($script:Dot) $(T 'déconnecté' 'disconnected')" }
-  Box-Ln $xpTxt
   Box-Ln "$mTxt    $tTxt"
   Box-Bot
   Ln
@@ -434,9 +515,22 @@ function Show-Dashboard {
   $joinLbl = if ($script:OtherHost) { (T 'Rejoindre {0}' 'Join {0}') -f $script:OtherHost } else { T 'Rejoindre' 'Join' }
   Ln ((MenuItem '1' (T 'Jouer / héberger' 'Play / host')) + '  ' + (MenuItem '2' $joinLbl -Off:(-not $script:OtherHost)))
   Ln ((MenuItem '3' (T 'Synchroniser' 'Sync now')) + '  ' + (MenuItem '4' (T 'Mods' 'Mods')))
-  Ln ((MenuItem '5' (T 'Réglages (XP, langue)' 'Settings (XP, language)')) + '  ' + (MenuItem '6' (T 'Historique' 'History')))
+  Ln ((MenuItem '5' (T 'Réglages (XP, planque...)' 'Settings (XP, hideout...)')) + '  ' + (MenuItem '6' (T 'Historique' 'History')))
   Ln ((MenuItem 'Q' (T 'Quitter' 'Quit')) + '  ' + "~DarkGray~$(T 'actualisation auto chaque minute' 'auto refresh every minute')")
   Screen-End
+}
+
+# dernier changement de réglages envoyé par quelqu'un (message de l'historique GitHub)
+function Get-LastSettingsChange {
+  $l = @(GitOut log -1 '--grep=reglages' '--format=%an|%ct|%s' -- ':(literal)save/mods/[SVM] Server Value Modifier')
+  if (-not $l.Count -or -not $l[0]) { return $null }
+  $p = ([string]$l[0]) -split '\|', 3
+  if ($p.Count -lt 3) { return $null }
+  $who = $p[0]; $s = $p[2]
+  if ($s -match '^\[([^\]]+)\]\s*(.*)$') { $who = $Matches[1]; $s = $Matches[2] }
+  $what = if ($s -match 'reglages\s*:\s*(.*)$') { $Matches[1] } else { $s }
+  $when = [DateTimeOffset]::FromUnixTimeSeconds([int64]$p[1]).LocalDateTime
+  return [pscustomobject]@{ Who = $who; When = $when; What = $what }
 }
 
 function Start-Launcher {
@@ -501,27 +595,48 @@ function Show-HostPanel($next, $gameUp, [string]$note) {
   $l = Get-Lock
   if ($l -and $l.host -ne $Me) { Ln; Ln ('~Red~! ' + ((T "{0} a pris la main sur l'hébergement ! Finis ta session (F)." '{0} took over hosting! End your session (F).') -f $l.host)) }
   Ln
-  Ln ("$(KeyCap 'S') $(T 'sauvegarder maintenant' 'save now')     $(KeyCap 'F') ~White~$(T 'FINIR' 'FINISH')~Gray~ : $(T 'arrête le serveur et envoie la sauvegarde' 'stops the server and uploads the save')")
+  Ln ("$(KeyCap 'S') $(T 'sauvegarder maintenant' 'save now')   $(KeyCap 'R') $(T 'réglages de partie' 'game settings')   $(KeyCap 'F') ~White~$(T 'FINIR' 'FINISH')~Gray~ : $(T 'arrête et envoie' 'stop and upload')")
+  if ($script:PendingRestart) { Ln ("~Yellow~$([char]0x2605) " + (T 'Réglages changés : ils seront actifs au prochain démarrage du serveur. ' 'Settings changed: active on next server start. ') + "~White~R~Yellow~ " + (T 'pour redémarrer.' 'to restart.')) }
   Ln ('~Yellow~' + (T 'Ne ferme pas cette fenêtre avec la croix : utilise F.' "Don't close this window with the X: use F."))
   if ($note) { Ln; Ln "~Yellow~$note" }
   Screen-End
 }
 
-function Host-Loop($srv) {
-  if (-not (Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)) {
-    $i = 0
-    while (-not (Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue) -and $i -lt 240 -and -not $srv.HasExited) {
-      Page (T 'Démarrage du serveur' 'Starting the server') 'boot'
-      Ln ("~Cyan~$(Spin) ~Gray~$(T 'le serveur SPT démarre' 'the SPT server is starting')  ~DarkGray~$i s")
-      Screen-End
-      Start-Sleep 1; $i++
-    }
+function Start-SptServer { Start-Process (Join-Path $Rt 'SPT.Server.exe') -WorkingDirectory $Rt -PassThru -WindowStyle Minimized }
+function Wait-ServerUp($srv) {
+  $i = 0
+  while (-not (Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue) -and $i -lt 240 -and -not $srv.HasExited) {
+    Page (T 'Démarrage du serveur' 'Starting the server') 'boot'
+    Ln ("~Cyan~$(Spin) ~Gray~$(T 'le serveur SPT démarre' 'the SPT server is starting')  ~DarkGray~$i s")
+    Screen-End
+    Start-Sleep 1; $i++
   }
+}
+# SPT écrit les profils toutes les 60 s : on lui laisse le temps après la fermeture du jeu
+function Wait-ServerSaved($gameSeen) {
+  if (-not $gameSeen) { return }
+  $wait = $ServerSaveSec - [int]((Get-Date) - $gameSeen).TotalSeconds
+  while ($wait -gt 0) {
+    Page (T 'Enregistrement de la partie' 'Saving the game') 'ending'
+    Ln ("~Cyan~$(Spin) ~Gray~$(T 'le serveur enregistre la partie' 'the server is saving the game')  " + (Bar ($ServerSaveSec - $wait) $ServerSaveSec 24) + "  ~White~$wait s")
+    Screen-End
+    Start-Sleep 1; $wait--
+  }
+}
+function Stop-SptServer($srv) {
+  Stop-Process -Id $srv.Id -Force -ErrorAction SilentlyContinue
+  try { $srv.WaitForExit(10000) | Out-Null } catch {}
+}
+$script:PendingRestart = $false
+
+function Host-Loop($srv) {
+  if (-not (Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)) { Wait-ServerUp $srv }
   if ($srv.HasExited) { Page (T 'Erreur' 'Error') 'err'; Ln ('~Red~' + (T "Le serveur s'est arrêté au démarrage (regarde sa fenêtre)." 'The server stopped while starting (check its window).')); Done-Key }
   else {
     Start-Launcher
     $next = (Get-Date).AddMinutes($AutosaveMinutes)
     $gameSeen = $null; $note = ''
+    $script:PendingRestart = $false
     if (-not $script:LastOk) { $script:LastOk = Get-Date }
     while (-not $srv.HasExited) {
       $gameUp = [bool](Get-Process EscapeFromTarkov -ErrorAction SilentlyContinue)
@@ -538,20 +653,35 @@ function Host-Loop($srv) {
         Invoke-Sync -Policy LocalWins -Lock keep -Msg 'sauvegarde manuelle' | Out-Null
         $next = (Get-Date).AddMinutes($AutosaveMinutes)
       }
-      elseif ($k -eq 'F') {
-        if (Get-Process EscapeFromTarkov -ErrorAction SilentlyContinue) { $note = T "Quitte d'abord le jeu (menu principal -> Quitter), puis appuie sur F." 'Quit the game first (main menu -> Exit), then press F.'; continue }
-        if ($gameSeen) {
-          $wait = $ServerSaveSec - [int]((Get-Date) - $gameSeen).TotalSeconds
-          while ($wait -gt 0) {
-            Page (T 'Fin de session' 'Ending session') 'ending'
-            Ln ("~Cyan~$(Spin) ~Gray~$(T 'le serveur enregistre la partie' 'the server is saving the game')  " + (Bar ($ServerSaveSec - $wait) $ServerSaveSec 24) + "  ~White~$wait s")
-            Screen-End
-            Start-Sleep 1; $wait--
+      elseif ($k -eq 'R') {
+        # l'hôte peut régler la partie pendant qu'il héberge (avant : impossible, serveur ouvert)
+        if (Run-Settings -Hosting) { $script:PendingRestart = $true }
+        if ($script:PendingRestart) {
+          Page (T 'Appliquer les nouveaux réglages' 'Apply the new settings') 'restart'
+          Ln ('~Gray~' + (T 'SVM lit les réglages au démarrage du serveur : pour les appliquer maintenant, il faut le redémarrer (environ 30 s).' 'SVM reads settings when the server starts: to apply them now, the server must restart (about 30 s).'))
+          Ln ('~Yellow~' + (T 'Les potes connectés seront déconnectés : préviens-les, ils pourront revenir juste après.' 'Connected friends will be disconnected: tell them, they can come back right after.'))
+          if (Get-Process EscapeFromTarkov -ErrorAction SilentlyContinue) {
+            Ln; Ln ('~Yellow~' + (T "Ton jeu est ouvert : quitte-le d'abord (menu principal -> Quitter), puis R pour redémarrer." 'Your game is open: quit it first (main menu -> Exit), then R to restart.'))
+            Done-Key
+          } elseif (Ask-YesNo (T 'Redémarrer le serveur maintenant ?' 'Restart the server now?')) {
+            Wait-ServerSaved $gameSeen
+            Stop-SptServer $srv
+            Invoke-Sync -Policy LocalWins -Lock keep -Msg 'sauvegarde (redemarrage)' | Out-Null
+            $srv = Start-SptServer
+            Wait-ServerUp $srv
+            $gameSeen = $null; $script:PendingRestart = $false
+            $next = (Get-Date).AddMinutes($AutosaveMinutes)
+            if ($srv.HasExited) { Page (T 'Erreur' 'Error') 'err'; Ln ('~Red~' + (T "Le serveur s'est arrêté au démarrage (regarde sa fenêtre)." 'The server stopped while starting (check its window).')); Done-Key; break }
+            $note = "$($script:Ok) " + (T 'Serveur redémarré : les nouveaux réglages sont actifs.' 'Server restarted: the new settings are active.')
           }
         }
+        Screen-Reset
+      }
+      elseif ($k -eq 'F') {
+        if (Get-Process EscapeFromTarkov -ErrorAction SilentlyContinue) { $note = T "Quitte d'abord le jeu (menu principal -> Quitter), puis appuie sur F." 'Quit the game first (main menu -> Exit), then press F.'; continue }
+        Wait-ServerSaved $gameSeen
         Get-Process SPT.Launcher -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-        Stop-Process -Id $srv.Id -Force -ErrorAction SilentlyContinue
-        try { $srv.WaitForExit(10000) | Out-Null } catch {}
+        Stop-SptServer $srv
         break
       }
     }
@@ -619,7 +749,7 @@ function Run-Host {
   }
   Update-LauncherServers
   Set-FikaForceIp (Get-MyIp)
-  $srv = Start-Process (Join-Path $Rt 'SPT.Server.exe') -WorkingDirectory $Rt -PassThru -WindowStyle Minimized
+  $srv = Start-SptServer
   Host-Loop $srv
 }
 
@@ -931,65 +1061,237 @@ function Show-ForgeMod($it) {
 }
 
 # ---------------------------------------------------------------------
-#  Réglages : XP, compétences (partagés via SVM), langue (personnelle)
+#  Réglages de partie (partagés via SVM) + langue (personnelle)
+#
+#  Tout ce qui se règle ici, dans "Avancé" ou dans Greed.exe atterrit dans
+#  le même préréglage SVM, synchronisé champ par champ : n'importe qui peut
+#  changer n'importe quel réglage, à tout moment, même pendant que quelqu'un
+#  héberge (actif au prochain démarrage de son serveur).
 # ---------------------------------------------------------------------
-function Nearest-Step($steps, [double]$v) { $best = 0; for ($i = 0; $i -lt $steps.Count; $i++) { if ([Math]::Abs($steps[$i] - $v) -lt [Math]::Abs($steps[$best] - $v)) { $best = $i } }; return $best }
-function Run-Settings {
-  $rates = Get-Rates
-  $svm = $rates.Ok
-  $xi = Nearest-Step $script:XpSteps $rates.Xp; $si = Nearest-Step $script:SkillSteps $rates.Skill; $fi = Nearest-Step $script:FleaSteps $rates.Flea
+function Settings-When {
+  if (Get-Process SPT.Server -ErrorAction SilentlyContinue) { return (T 'Actif au prochain démarrage de TON serveur (redémarrage proposé en sortant).' 'Active on the next start of YOUR server (restart offered when you leave).') }
+  $l = Get-Lock
+  if ($l -and $l.host -ne $Me -and (Lock-IsFresh $l)) { return ((T '{0} héberge : actif quand il redémarrera son serveur.' '{0} is hosting: active when they restart their server.') -f $l.host) }
+  return (T 'Actif au prochain lancement du serveur, chez celui qui héberge.' 'Active the next time the server starts, for whoever hosts.')
+}
+# Enregistre un changement de réglages pour le groupe : on part de la dernière version
+# (les changements des autres sont fusionnés), on applique, on envoie.
+# Renvoie @{ Ok ; Text (balisé) }
+function Save-GroupChange([scriptblock]$Apply, [switch]$NoPreSync) {
+  $hosting = [bool](Get-Process SPT.Server -ErrorAction SilentlyContinue)
+  Page (T 'Réglages de partie' 'Game settings') 'settings-save'; Ln ("~Cyan~$(Spin) ~Gray~" + (T 'Enregistrement et envoi au groupe...' 'Saving and sending to the group...')); Screen-End
+  $pol = if ($hosting) { 'LocalWins' } else { 'Auto' }
+  $lock = if ($hosting) { 'keep' } else { '' }
+  $s0 = if ($NoPreSync) { 'ok' } else { Invoke-Sync -Policy $pol -Lock $lock -Msg 'synchro' }
+  if (-not $NoPreSync -and @($script:SyncLeft | Where-Object { Is-SvmKey $_ }).Count) {
+    return [pscustomobject]@{ Ok = $false; Text = '~Yellow~' + (T 'Les réglages sont en conflit avec GitHub : règle-le avec 3 (Synchroniser) puis réessaie.' 'Settings conflict with GitHub: fix it with 3 (Sync) then try again.') }
+  }
+  try { & $Apply | Out-Null } catch { return [pscustomobject]@{ Ok = $false; Text = '~Red~' + $_.Exception.Message } }
+  $s1 = Invoke-Sync -Policy $pol -Lock $lock -Msg 'reglages'
+  $what = $script:SettingsPushed
+  if ($s1 -eq 'offline' -or $s0 -eq 'offline') {
+    return [pscustomobject]@{ Ok = $true; Text = '~Yellow~' + (T 'Enregistré sur ce PC (GitHub injoignable) : envoi automatique dès que possible.' 'Saved on this PC (GitHub unreachable): uploads automatically as soon as possible.') }
+  }
+  if (@($script:SyncLeft | Where-Object { Is-SvmKey $_ }).Count) {
+    return [pscustomobject]@{ Ok = $false; Text = '~Yellow~' + (T 'Enregistré sur ce PC, mais en conflit avec GitHub : règle-le avec 3 (Synchroniser).' 'Saved on this PC, but conflicting with GitHub: fix it with 3 (Sync).') }
+  }
+  if (-not $what) { return [pscustomobject]@{ Ok = $true; Text = "~Green~$($script:Ok) " + (T 'Rien à changer : déjà réglé comme ça.' 'Nothing to change: already set that way.') } }
+  return [pscustomobject]@{ Ok = $true; Text = "~Green~$($script:Ok) " + (T 'Envoyé au groupe : ' 'Sent to the group: ') + "~White~$what" }
+}
+
+function Run-Settings([switch]$Hosting) {
+  $saved = $false
+  $svm = [bool](Svm-Installed)
+  $load = { $g = Get-GroupSettings; $o = [ordered]@{}; foreach ($s in $script:GroupSettings) { $o[$s.Id] = [double]$g.Values[$s.Id] }; $o }
+  $orig = & $load; $work = & $load
   $lang = $script:Lang
+  $nRows = $script:GroupSettings.Count + 1
   $row = 0; $msg = ''
   while ($true) {
-    Page (T 'Réglages' 'Settings') 'settings'
-    $rows = @(
-      @{ L = (T "Multiplicateur d'XP" 'XP multiplier'); V = (Fmt-Mult $script:XpSteps[$xi]); Hint = (T "XP de fin de raid (survie, MIA...) pour tout le groupe" 'end-of-raid XP (survived, MIA...) for the whole group'); On = $svm },
-      @{ L = (T 'Compétences' 'Skills');                V = (Fmt-Mult $script:SkillSteps[$si]); Hint = (T 'vitesse de progression des compétences et des armes' 'skill and weapon mastery progression speed'); On = $svm },
-      @{ L = (T 'Marché dès le niveau' 'Flea from level'); V = ("$($script:FleaSteps[$fi])" + $(if ($script:FleaSteps[$fi] -eq $script:FleaVanilla) { ' (vanilla)' } else { '' })); Hint = (T 'niveau pour acheter/vendre au marché (Tarkov : 15)' 'level to buy/sell on the flea (Tarkov: 15)'); On = $svm },
-      @{ L = (T 'Langue (ce PC)' 'Language (this PC)'); V = $(if ($lang -eq 'fr') { 'Français' } else { 'English' }); Hint = (T 'chaque joueur choisit la sienne' 'each player picks their own'); On = $true }
-    )
-    Box-Top (T 'Réglages' 'Settings')
-    for ($i = 0; $i -lt $rows.Count; $i++) {
-      $r = $rows[$i]; $isSel = ($i -eq $row)
+    $dirty = @($script:GroupSettings | Where-Object { [Math]::Abs($work[$_.Id] - $orig[$_.Id]) -gt 1e-9 })
+    Page (T 'Réglages de partie' 'Game settings') 'settings'
+    Box-Top (T 'PARTIE  -  pour tout le groupe' 'GAME  -  for the whole group') 'DarkCyan' $(if ($svm) { "~DarkGray~SVM ~White~$(Svm-PresetName)" } else { '' })
+    $i = 0; $anyPerso = $false
+    foreach ($s in $script:GroupSettings) {
+      if ($i -eq 3) { Box-Ln ("~DarkGray~$([char]0x2500)$([char]0x2500) $(T 'planque' 'hideout')") }
+      $isSel = ($i -eq $row); $v = $work[$s.Id]
+      $changed = [Math]::Abs($v - $orig[$s.Id]) -gt 1e-9
+      $perso = -not $changed -and -not (Is-Step $s.Steps $v)
+      if ($perso) { $anyPerso = $true }
       $pre = if ($isSel) { "~Black/Cyan~$($script:Arr)~Gray~ " } else { '  ' }
-      $val = if (-not $r.On) { "~DarkGray~$(T 'SVM absent' 'SVM missing')" } elseif ($isSel) { "~Cyan~$([char]0x25C4) ~Black/White~ $($r.V) ~Cyan~ $([char]0x25BA)" } else { "~White~  $($r.V)  " }
-      Box-Ln ("$pre~$(if ($isSel) { 'White' } else { 'Gray' })~$(Pad $r.L 26) $val")
-      Box-Ln ("    ~DarkGray~$($r.Hint)")
+      $txt = Fmt-Setting $s $v
+      $tag = if ($changed) { ' ~Yellow~*' } elseif ($perso) { ' ~Yellow~perso' } else { '' }
+      $val = if (-not $svm) { "~DarkGray~$(T 'SVM absent' 'SVM missing')" } elseif ($isSel) { "~Cyan~$([char]0x25C4) ~Black/White~ $txt ~Cyan~ $([char]0x25BA)$tag" } else { "~$(if ([Math]::Abs($v - $s.Vanilla) -gt 1e-6) { 'Yellow' } else { 'White' })~  $txt  $tag" }
+      Box-Ln ("$pre~$(if ($isSel) { 'White' } else { 'Gray' })~$(Pad (T $s.Fr $s.En) 24) $val")
+      $i++
     }
     Box-Bot
-    Ln ('~DarkGray~' + (T 'XP, compétences, marché : pour tout le groupe, actifs au prochain lancement' 'XP, skills, flea: for the whole group, active the next time the server'))
-    Ln ('~DarkGray~' + (T 'du serveur.  x1 = vanilla (Tarkov normal).' 'starts.  x1 = vanilla (regular Tarkov).'))
+    $isSel = ($row -eq $nRows - 1)
+    Box-Top (T 'CE PC' 'THIS PC') 'DarkCyan'
+    $lv = if ($lang -eq 'fr') { 'Français' } else { 'English' }
+    Box-Ln ("$(if ($isSel) { "~Black/Cyan~$($script:Arr)~Gray~ " } else { '  ' })~$(if ($isSel) { 'White' } else { 'Gray' })~$(Pad (T 'Langue' 'Language') 24) " + $(if ($isSel) { "~Cyan~$([char]0x25C4) ~Black/White~ $lv ~Cyan~ $([char]0x25BA)" } else { "~White~  $lv" }))
+    Box-Bot
+    # aide de la ligne choisie
+    if ($row -lt $script:GroupSettings.Count) { $s = $script:GroupSettings[$row]; Ln ("~DarkGray~$($script:Dot) " + (T $s.HFr $s.HEn)) } else { Ln ("~DarkGray~$($script:Dot) " + (T 'chaque joueur choisit la sienne' 'each player picks their own')) }
+    if ($anyPerso) { Ln ('~DarkGray~' + (T "perso = valeur réglée à la main (Greed / avancé) : gardée telle quelle tant qu'on n'y touche pas." 'perso = hand-set value (Greed / advanced): kept as is unless you change it.')) }
+    $lc = Get-LastSettingsChange
+    if ($lc) { Ln ("~DarkGray~$(T 'dernier changement' 'last change') : ~White~$($lc.Who) ~DarkGray~$(Ago $lc.When) ~Gray~$($lc.What)") }
     if ($msg) { Ln; Ln $msg; $msg = '' }
     Ln
-    Ln ("$(KeyCap ([string][char]0x2191 + [char]0x2193)) $(T 'choisir' 'select')  $(KeyCap ([string][char]0x2190 + [char]0x2192)) $(T 'changer' 'change')  $(KeyCap (T 'Entrée' 'Enter')) ~White~$(T 'enregistrer' 'save')~Gray~  $(KeyCap (T 'Échap' 'Esc')) $(T 'retour' 'back')")
+    Ln ("$(KeyCap ([string][char]0x2191 + [char]0x2193)) $(T 'choisir' 'select')  $(KeyCap ([string][char]0x2190 + [char]0x2192)) $(T 'changer' 'change')  $(KeyCap (T 'Entrée' 'Enter')) ~White~$(T 'enregistrer' 'save')" + $(if ($dirty.Count) { " ~Yellow~($($dirty.Count))" } else { '' }) + "~Gray~  $(KeyCap (T 'Échap' 'Esc')) $(T 'retour' 'back')")
+    Ln ("$(KeyCap 'A') $(T 'avancé : toutes les valeurs SVM' 'advanced: every SVM value')   $(KeyCap 'G') $(T 'ouvrir Greed (appli SVM)' 'open Greed (SVM app)')")
+    Ln ('~DarkGray~' + (Settings-When))
     Screen-End
     $k = Read-Key
+    $cur = if ($row -lt $script:GroupSettings.Count) { $script:GroupSettings[$row] } else { $null }
     switch ($k) {
       'UP'    { if ($row -gt 0) { $row-- } }
-      'DOWN'  { if ($row -lt 3) { $row++ } }
-      'LEFT'  { switch ($row) { 0 { if ($svm -and $xi -gt 0) { $xi-- } } 1 { if ($svm -and $si -gt 0) { $si-- } } 2 { if ($svm -and $fi -gt 0) { $fi-- } } 3 { $lang = $(if ($lang -eq 'fr') { 'en' } else { 'fr' }) } } }
-      'RIGHT' { switch ($row) { 0 { if ($svm -and $xi -lt $script:XpSteps.Count - 1) { $xi++ } } 1 { if ($svm -and $si -lt $script:SkillSteps.Count - 1) { $si++ } } 2 { if ($svm -and $fi -lt $script:FleaSteps.Count - 1) { $fi++ } } 3 { $lang = $(if ($lang -eq 'fr') { 'en' } else { 'fr' }) } } }
-      'ESC'   { return }
+      'DOWN'  { if ($row -lt $nRows - 1) { $row++ } }
+      'LEFT'  { if ($cur) { if ($svm) { $work[$cur.Id] = Step-Move $cur.Steps $work[$cur.Id] -1 } } else { $lang = $(if ($lang -eq 'fr') { 'en' } else { 'fr' }) } }
+      'RIGHT' { if ($cur) { if ($svm) { $work[$cur.Id] = Step-Move $cur.Steps $work[$cur.Id] 1 } } else { $lang = $(if ($lang -eq 'fr') { 'en' } else { 'fr' }) } }
+      'A'     { if ($svm) { if (Run-SvmAdvanced) { $saved = $true }; $orig = & $load; $work = & $load } else { $msg = '~Yellow~' + (T 'SVM n''est pas installé (Mods > ajouter).' 'SVM is not installed (Mods > add).') } }
+      'G'     { if ($svm) { $r = Run-Greed; if ($r) { $msg = $r.Text; if ($r.Saved) { $saved = $true } }; $orig = & $load; $work = & $load } else { $msg = '~Yellow~' + (T 'SVM n''est pas installé (Mods > ajouter).' 'SVM is not installed (Mods > add).') } }
+      'ESC'   {
+        if ($dirty.Count -and -not (Ask-YesNo ((T '{0} changement(s) pas enregistré(s). Quitter quand même ?' '{0} unsaved change(s). Leave anyway?') -f $dirty.Count))) { continue }
+        if ($lang -ne $script:Lang) { $script:Lang = $lang; Save-Cfg; Screen-Reset }
+        return $saved
+      }
       'ENTER' {
         if ($lang -ne $script:Lang) { $script:Lang = $lang; Save-Cfg; Screen-Reset }
-        $nx = $script:XpSteps[$xi]; $ns = $script:SkillSteps[$si]; $nf = $script:FleaSteps[$fi]
-        if ($svm -and ([Math]::Abs($nx - $rates.Xp) -gt 0.001 -or [Math]::Abs($ns - $rates.Skill) -gt 0.001 -or $nf -ne $rates.Flea)) {
-          Page (T 'Réglages' 'Settings') 'settings'; Ln ('~Cyan~' + (T 'Enregistrement...' 'Saving...')); Screen-End
-          Repo-Refresh | Out-Null
-          $why = Test-CanEditMods
-          if ($why) { $msg = "~Yellow~$why"; continue }
-          # on part de la derniere version partagee avant de modifier
-          $s0 = Invoke-Sync -Policy Auto -Msg 'synchro'
-          if ($s0 -ne 'ok') { $msg = '~Yellow~' + (T 'Synchro impossible (conflit ou hors ligne) : règle-la avec 3 puis réessaie.' 'Sync failed (conflict or offline): fix it with 3 then try again.'); continue }
-          try { Set-Rates $nx $ns $nf } catch { $msg = '~Red~' + $_.Exception.Message; continue }
-          $s1 = Invoke-Sync -Policy Auto -Msg ("reglages : XP {0}, competences {1}, marche niv. {2}" -f (Fmt-Mult $nx), (Fmt-Mult $ns), $nf)
-          $rates = Get-Rates
-          if ($s1 -eq 'ok') { $msg = "~Green~$($script:Ok) " + (T 'Enregistré et envoyé au groupe.' 'Saved and sent to the group.') }
-          else { $msg = '~Yellow~' + (T "Enregistré sur ce PC, sera envoyé à la prochaine synchro." 'Saved on this PC, will upload on next sync.') }
-        } else { $msg = "~Green~$($script:Ok) " + (T 'Enregistré.' 'Saved.') }
+        if (-not $dirty.Count) { $msg = "~Green~$($script:Ok) " + (T 'Enregistré.' 'Saved.'); continue }
+        $changes = @{}; foreach ($s in $dirty) { $changes[$s.Id] = $work[$s.Id] }
+        $r = Save-GroupChange { Set-GroupSettings $changes }
+        $msg = $r.Text
+        if ($r.Ok) { $saved = $true }
+        $orig = & $load; $work = & $load
       }
     }
   }
+}
+
+# ---------------------------------------------------------------------
+#  Avancé : toutes les valeurs du préréglage SVM, modifiables une par une
+# ---------------------------------------------------------------------
+function Run-SvmAdvanced {
+  $saved = $false
+  Ensure-SvmPreset | Out-Null
+  $edits = [ordered]@{}; $filter = ''; $sel = 0; $msg = ''
+  while ($true) {
+    $c = Svm-Read
+    if ($null -eq $c) { Page (T 'Réglages avancés' 'Advanced settings') 'svmadv'; Ln ('~Red~' + (T 'Préréglage SVM illisible.' 'SVM preset unreadable.')); Done-Key; return $saved }
+    $view = Json-Clone $c
+    foreach ($p in @($edits.Keys)) { Json-Set $view $p $edits[$p] }
+    $flat = Json-Flat $view
+    $items = @(foreach ($p in @($flat.Keys)) {
+      if ($p -eq 'PresetNotes') { continue }
+      if ($filter -and $p -notlike "*$filter*") { continue }
+      $sec = ($p -split '\.')[0]
+      $on = if ((Json-Has $view "$sec.Enable$sec") -and $p -ne "$sec.Enable$sec") { Svm-SectionOn $view $sec } else { $true }
+      [pscustomobject]@{ Path = $p; V = $flat[$p].V; On = $on; Edited = $edits.Contains($p) }
+    })
+    $head = {
+      Mods-Head
+      Ln "~Cyan~$([char]0x25A0) ~White~$(T 'Réglages avancés' 'Advanced settings')  ~DarkGray~SVM $(Svm-PresetName)$(if ($filter) { "  ~Yellow~$(T 'filtre' 'filter') : $filter" })"
+      Ln ('~DarkGray~' + (T 'gris = section coupée (Enable... = false) : sans effet tant qu''elle est coupée' 'grey = section switched off (Enable... = false): no effect while off'))
+      if ($msg) { Ln $msg }
+      Ln
+    }
+    $render = {
+      param($it, $i, $isSel)
+      $pc = if (-not $it.On) { 'DarkGray' } elseif ($isSel) { 'White' } else { 'Gray' }
+      $vc = if ($it.Edited) { 'Yellow' } elseif (-not $it.On) { 'DarkGray' } else { 'White' }
+      "~$pc~$(Pad $it.Path 44) ~$vc~$(Pad (Json-Show $it.V) 16)" + $(if ($it.Edited) { ' ~Yellow~*' } else { '' })
+    }
+    $foot = @(
+      "$(KeyCap (T 'Entrée' 'Enter')) $(T 'modifier' 'edit')  $(KeyCap 'N') $(T 'ajouter une valeur' 'add a value')  $(KeyCap 'R') $(T 'rechercher' 'search')  $(KeyCap 'S') ~White~$(T 'envoyer au groupe' 'send to group')" + $(if ($edits.Count) { " ~Yellow~($($edits.Count))" } else { '' }),
+      "$(KeyCap (T 'Échap' 'Esc')) $(T 'retour' 'back')   ~DarkGray~$(T 'liste complète des valeurs : Greed (G) ou le manuel SVM' 'full list of values: Greed (G) or the SVM manual')"
+    )
+    $r = Show-List -Name 'svmadv' -Head $head -Title ((T '{0} valeurs' '{0} values') -f $items.Count) -Items $items -Render $render -Footer $foot -Keys @('N', 'R', 'S') -Start $sel -Visible 15 -Empty (T 'aucune valeur' 'no value')
+    $sel = $r.Index; $msg = ''
+    switch ($r.Key) {
+      'ENTER' {
+        $it = $items[$r.Index]
+        if ($it.V -is [bool]) { $edits[$it.Path] = -not $it.V; continue }
+        if ($null -ne $it.V -and -not ($it.V -is [ValueType]) -and -not ($it.V -is [string])) { $msg = '~Yellow~' + (T 'Liste : à modifier dans Greed (G).' 'List: edit it in Greed (G).'); continue }
+        $in = Read-Line ((T '{0} (actuel {1}, Entrée vide = annuler)' '{0} (now {1}, empty = cancel)') -f $it.Path, (Json-Show $it.V))
+        if (-not $in.Trim()) { continue }
+        $pv = Json-Parse $in $it.V -IntOnly:(Svm-IsIntField $it.Path)
+        if (-not $pv.Ok) { $msg = '~Red~' + $pv.Why; continue }
+        $edits[$it.Path] = $pv.V
+      }
+      'N' {
+        $path = (Read-Line (T 'Chemin de la valeur (ex. Hideout.BitcoinTime ; Entrée vide = annuler)' 'Value path (e.g. Hideout.BitcoinTime; empty = cancel)')).Trim()
+        if (-not $path) { continue }
+        if ($path -notmatch '^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$') { $msg = '~Red~' + (T 'Chemin invalide : Section.Valeur (ex. Hideout.BitcoinTime).' 'Invalid path: Section.Value (e.g. Hideout.BitcoinTime).'); continue }
+        $in = Read-Line ((T 'Valeur pour {0}' 'Value for {0}') -f $path)
+        if (-not $in.Trim()) { continue }
+        $old = Json-Get $view $path
+        $pv = Json-Parse $in $old -IntOnly:(Svm-IsIntField $path)
+        if (-not $pv.Ok) { $msg = '~Red~' + $pv.Why; continue }
+        $edits[$path] = $pv.V
+        $sec = ($path -split '\.')[0]
+        if ((Json-Has $view "$sec.Enable$sec") -and -not (Svm-SectionOn $view $sec) -or (-not (Json-Has $view "$sec.Enable$sec") -and $path -ne "$sec.Enable$sec")) {
+          $msg = '~Yellow~' + ((T 'Pense à activer la section : {0}.Enable{0} = true' 'Remember to switch the section on: {0}.Enable{0} = true') -f $sec)
+        }
+      }
+      'R' { $filter = (Read-Line (T 'Rechercher (ex. Hideout, Bitcoin, Insurance ; Entrée vide = tout)' 'Search (e.g. Hideout, Bitcoin, Insurance; empty = all)')).Trim(); $sel = 0 }
+      { $_ -eq 'S' -or $_ -eq 'ESC' } {
+        if (-not $edits.Count) { if ($r.Key -eq 'ESC') { return $saved }; continue }
+        if ($r.Key -eq 'ESC' -and -not (Ask-YesNo ((T 'Envoyer {0} changement(s) au groupe ?' 'Send {0} change(s) to the group?') -f $edits.Count))) { return $saved }
+        $todo = $edits
+        $res = Save-GroupChange {
+          $p = Svm-PresetPath; $c2 = Json-Read $p
+          if ($null -eq $c2) { throw (T 'préréglage SVM illisible' 'SVM preset unreadable') }
+          foreach ($q in @($todo.Keys)) { Json-Set $c2 $q $todo[$q] }
+          Write-Utf8 $p (Json-Text $c2)
+        }
+        $msg = $res.Text
+        if ($res.Ok) { $saved = $true; $edits = [ordered]@{} }
+        if ($r.Key -eq 'ESC') { Page (T 'Réglages avancés' 'Advanced settings') 'svmadv-done'; Ln $msg; Done-Key; return $saved }
+      }
+    }
+  }
+}
+
+# ---------------------------------------------------------------------
+#  Greed.exe (appli officielle de SVM) : ouverte sur le préréglage du groupe,
+#  puis tout ce qui y a été enregistré part au groupe à sa fermeture.
+#  Renvoie $null ou @{ Saved ; Text }
+# ---------------------------------------------------------------------
+function Run-Greed {
+  $exe = Join-Path $Spt 'Greed.exe'
+  if (-not (Test-Path -LiteralPath $exe)) { return [pscustomobject]@{ Saved = $false; Text = '~Yellow~' + (T 'Greed.exe introuvable dans le dossier SPT (il est livré avec SVM).' 'Greed.exe not found in the SPT folder (it ships with SVM).') } }
+  if (Get-Process Greed -ErrorAction SilentlyContinue) { return [pscustomobject]@{ Saved = $false; Text = '~Yellow~' + (T 'Greed est déjà ouvert : ferme-le puis recommence (G).' 'Greed is already open: close it and try again (G).') } }
+  $hosting = [bool](Get-Process SPT.Server -ErrorAction SilentlyContinue)
+  Page 'Greed (SVM)' 'greed'; Ln ("~Cyan~$(Spin) ~Gray~" + (T 'Récupération des derniers réglages du groupe...' 'Fetching the latest group settings...')); Screen-End
+  Invoke-Sync -Policy $(if ($hosting) { 'LocalWins' } else { 'Auto' }) -Lock $(if ($hosting) { 'keep' } else { '' }) -Msg 'synchro' | Out-Null
+  Ensure-SvmPreset | Out-Null
+  $name = Svm-PresetName
+  # Greed s'ouvre directement sur le préréglage du groupe (sinon il part d'un "Noname" vide)
+  try { [IO.File]::WriteAllText((Join-Path $Spt 'GreedConfig'), "true,$name", (New-Object Text.UTF8Encoding $false)) } catch {}
+  $before = @{}; foreach ($k in (Get-Keys $User)) { if (Is-SvmKey $k) { $before[$k] = Get-Hash $User $k } }
+  Page 'Greed (SVM)' 'greed'
+  Box-Top (T 'Greed est ouvert' 'Greed is open') 'DarkCyan'
+  Box-Ln ("~Cyan~1 ~Gray~" + ((T 'Il est ouvert sur le préréglage du groupe : ~White~{0}' 'It opens on the group preset: ~White~{0}') -f $name))
+  Box-Ln ("~Cyan~2 ~Gray~" + (T 'Change ce que tu veux (planque, traders, loot, raids...), puis' 'Change whatever you want (hideout, traders, loot, raids...), then') + " ~White~Save")
+  Box-Ln ("~Cyan~3 ~Gray~" + (T 'Ferme Greed : SPT Coop envoie tout au groupe.' 'Close Greed: SPT Coop sends everything to the group.'))
+  Box-Bot
+  Ln ('~Yellow~' + (T "Garde le même nom de préréglage, et ne lance pas le serveur depuis Greed : passe par SPT Coop." "Keep the same preset name, and don't start the server from Greed: use SPT Coop."))
+  Ln
+  Ln ("~Cyan~$(Spin) ~Gray~" + (T 'En attente de la fermeture de Greed...' 'Waiting for Greed to close...'))
+  Screen-End
+  try { $p = Start-Process $exe -WorkingDirectory $Spt -PassThru; $p.WaitForExit() }
+  catch { return [pscustomobject]@{ Saved = $false; Text = '~Red~' + $_.Exception.Message } }
+  Screen-Reset
+  $changed = $false
+  foreach ($k in (Get-Keys $User)) { if ((Is-SvmKey $k) -and $before[$k] -ne (Get-Hash $User $k)) { $changed = $true } }
+  foreach ($k in @($before.Keys)) { if (-not (Test-Path -LiteralPath (Join-Path $User $k))) { $changed = $true } }
+  if (-not $changed) { return [pscustomobject]@{ Saved = $false; Text = '~DarkGray~' + (T 'Greed fermé : rien de changé.' 'Greed closed: nothing changed.') } }
+  $nn = Svm-PresetName
+  $r = Save-GroupChange { } -NoPreSync
+  $t = $r.Text
+  if ($nn -ne $name) { $t += '   ~Yellow~' + ((T 'Préréglage du groupe changé : {0} -> {1}' 'Group preset changed: {0} -> {1}') -f $name, $nn) }
+  return [pscustomobject]@{ Saved = $r.Ok; Text = $t }
 }
 
 # ---------------------------------------------------------------------

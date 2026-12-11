@@ -11,7 +11,9 @@ Raccourci **SPT Coop** sur le Bureau = tableau de bord :
 - `3` synchroniser / regler un conflit ;
 - `4` mods : marche sp-mod.com (recherche, installation en un clic avec dependances),
   activer / desactiver / supprimer / mettre a jour, pour tout le groupe ;
-- `5` reglages : multiplicateur d'XP et de competences (partages, via SVM), langue (par joueur) ;
+- `5` reglages de partie (partages, via SVM) : XP, competences, niveau du marche, planque
+  (temps de construction, de fabrication, coffre scav, carburant) ; `A` avance = n'importe quelle
+  valeur SVM ; `G` ouvre Greed (l'appli SVM) sur le preset du groupe ; langue (par joueur) ;
 - `6` historique : revenir a une ancienne sauvegarde.
 
 Fonctionnement :
@@ -19,6 +21,13 @@ Fonctionnement :
 - `save/` : profils et reglages des mods. Synchro "a 3 versions" par fichier (ce PC, GitHub,
   derniere version synchronisee) : un seul cote change -> applique automatiquement ;
   les deux -> on choisit (niveau, XP et date affiches). Backups locaux dans `<SPT>\_coop-local\backups`.
+- Reglages SVM : un seul preset partage (`save/mods/[SVM] Server Value Modifier`), qu'on le
+  change dans SPT Coop, dans Greed ou a la main. Fusion champ par champ : deux joueurs qui
+  changent des valeurs differentes en meme temps gardent les deux changements ; seule la MEME
+  valeur changee des deux cotes demande un choix (l'hote fait foi pendant sa session).
+  Chaque changement est decrit dans l'historique ("[Charles] reglages : construction x1 -> x0.1")
+  et affiche sur le tableau de bord. Modifiable meme pendant qu'on heberge (touche `R`) :
+  actif au prochain demarrage du serveur, redemarrage propose.
 - `host.lock` : qui heberge, avec un signe de vie toutes les 3 min (repris apres 15 min de silence).
 - `coop.json` : version de SPT et liste des mods du groupe (id, version, lien, dependances).
   Chaque PC installe / met a jour / retire tout seul pour coller a cette liste.
