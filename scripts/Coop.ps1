@@ -318,6 +318,61 @@ function Set-FikaForceIp($ip) {
 }
 
 . (Join-Path $PSScriptRoot 'lib\Mods.ps1')
+
+# ---------------------------------------------------------------------
+#  Langues de chaque joueur : SPT Coop, launcher SPT, jeu
+#  Enregistrées sur GitHub (players\<nom>.json) : elles suivent la personne,
+#  et sont remises au lancement de SPT Coop si quelque chose les a changées.
+# ---------------------------------------------------------------------
+$PlayersDir  = Join-Path $Repo 'players'
+$LauncherCfg = Join-Path $User 'Launcher\LauncherSettings.json'
+$GameIni     = Join-Path $User 'sptSettings\Game.ini'
+$script:PrefsReady = $false
+function Player-File { Join-Path $PlayersDir (($Me -replace '[^\w\.\-]', '_') + '.json') }
+function Read-Prefs { $p = Json-Read (Player-File); if ($null -eq $p) { $p = [pscustomobject]@{} }; return $p }
+function Get-FileLang([string]$path) {
+  if (-not (Test-Path -LiteralPath $path)) { return $null }
+  try { $t = [IO.File]::ReadAllText($path) } catch { return $null }
+  if ($t -match '"Language"\s*:\s*"([^"]*)"') { return $Matches[1] }
+  return $null
+}
+function Set-FileLang([string]$path, [string]$lang) {
+  if (-not $lang -or -not (Test-Path -LiteralPath $path)) { return }
+  try {
+    $bytes = [IO.File]::ReadAllBytes($path)
+    $bom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
+    $t = [IO.File]::ReadAllText($path)
+    if ($t -notmatch '"Language"\s*:\s*"([^"]*)"' -or $Matches[1] -eq $lang) { return }
+    $new = ([regex]'"Language"(\s*):(\s*)"[^"]*"').Replace($t, ('"Language"$1:$2"' + $lang + '"'), 1)
+    [IO.File]::WriteAllText($path, $new, (New-Object Text.UTF8Encoding $bom))
+  } catch {}
+}
+# GitHub -> ce PC (au lancement, launcher et jeu fermés)
+function Apply-Prefs {
+  Repo-Refresh | Out-Null
+  $p = Read-Prefs
+  if ($p.lang -and @('fr', 'en') -contains [string]$p.lang -and [string]$p.lang -ne $script:Lang) { $script:Lang = [string]$p.lang; Save-Cfg }
+  if (-not (Get-Process SPT.Launcher -ErrorAction SilentlyContinue)) { Set-FileLang $LauncherCfg ([string]$p.launcher) }
+  if (-not (Get-Process EscapeFromTarkov -ErrorAction SilentlyContinue)) { Set-FileLang $GameIni ([string]$p.game) }
+  $script:PrefsReady = $true
+}
+# ce PC -> GitHub (pendant la synchro : le fichier part avec le commit)
+function Capture-Prefs {
+  if (-not $script:PrefsReady) { return }
+  $p = Read-Prefs; $changed = $false
+  foreach ($pair in @(@('lang', $script:Lang), @('launcher', (Get-FileLang $LauncherCfg)), @('game', (Get-FileLang $GameIni)))) {
+    if ($pair[1] -and [string](Json-Get $p $pair[0]) -ne [string]$pair[1]) { Set-Prop $p $pair[0] ([string]$pair[1]); $changed = $true }
+  }
+  if ($changed) { [IO.Directory]::CreateDirectory($PlayersDir) | Out-Null; Write-Utf8 (Player-File) (Json-Text $p) }
+}
+# le launcher enregistre ses réglages (langue...) en se fermant : on lui demande poliment d'abord
+function Close-Launcher {
+  $l = @(Get-Process SPT.Launcher -ErrorAction SilentlyContinue)
+  if (-not $l.Count) { return }
+  foreach ($x in $l) { try { $x.CloseMainWindow() | Out-Null } catch {} }
+  for ($i = 0; $i -lt 50 -and @(Get-Process SPT.Launcher -ErrorAction SilentlyContinue).Count; $i++) { Start-Sleep -Milliseconds 100 }
+  Get-Process SPT.Launcher -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+}
 . (Join-Path $PSScriptRoot 'lib\Svm.ps1')
 
 # ---------------------------------------------------------------------
@@ -428,6 +483,7 @@ function Invoke-Sync([string]$Policy = 'Auto', [string]$Lock = '', [string]$Msg 
       'keep'    { if (-not $cur -or $cur.host -eq $Me) { Write-Lock } }
       'release' { if ($cur -and $cur.host -eq $Me) { Remove-Item $LockFile -Force } }
     }
+    Capture-Prefs
     $script:SettingsPushed = Join-Changes $script:SyncDesc
     $m = $Msg
     if ($script:SettingsPushed) { $m = $(if ($Msg -eq 'reglages') { "reglages : $($script:SettingsPushed)" } else { "$Msg - reglages : $($script:SettingsPushed)" }) }
@@ -780,7 +836,7 @@ function Host-Loop($srv) {
       elseif ($k -eq 'F') {
         if (Get-Process EscapeFromTarkov -ErrorAction SilentlyContinue) { $note = T "Quitte d'abord le jeu (menu principal -> Quitter), puis appuie sur F." 'Quit the game first (main menu -> Exit), then press F.'; continue }
         Wait-ServerSaved $gameSeen
-        Get-Process SPT.Launcher -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        Close-Launcher
         Stop-SptServer $srv
         break
       }
@@ -1474,6 +1530,7 @@ function Recover-IfNeeded {
 
 function Run-Menu {
   Ui-Init
+  if (-not $script:PrefsReady) { Apply-Prefs }
   Page (T 'Démarrage' 'Starting') 'start'; Ln ("~Cyan~$(Spin) ~Gray~$(T 'connexion à GitHub' 'connecting to GitHub')..."); Screen-End
   Recover-IfNeeded
   Apply-Mods | Out-Null
@@ -1537,7 +1594,7 @@ switch ($Mode) {
     Write-Host "  Sauvegarde / save : $r"
     exit 0
   }
-  'Host'  { Ui-Init; Recover-IfNeeded; Run-Host; Run-Menu }
-  'Join'  { Ui-Init; Recover-IfNeeded; Invoke-Sync -Policy Auto | Out-Null; Run-Join; Run-Menu }
+  'Host'  { Ui-Init; Apply-Prefs; Recover-IfNeeded; Run-Host; Run-Menu }
+  'Join'  { Ui-Init; Apply-Prefs; Recover-IfNeeded; Invoke-Sync -Policy Auto | Out-Null; Run-Join; Run-Menu }
   default { Run-Menu }
 }

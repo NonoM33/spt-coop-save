@@ -37,6 +37,8 @@ Fonctionnement :
 - `coop.json` : version de SPT et liste des mods du groupe (id, version, lien, dependances).
   Chaque PC installe / met a jour / retire tout seul pour coller a cette liste.
   Une dependance (`auto`) part toute seule quand plus aucun mod n'en a besoin.
+- `players/<nom>.json` : langues de chaque joueur (fenetre SPT Coop, launcher SPT, jeu). Elles
+  suivent la personne et sont remises au lancement de SPT Coop si quelque chose les a changees.
 - `hosts.json` : adresses Tailscale (reseau prive) de chaque hote.
 - `scripts/` : `Coop.ps1` + `lib/` (affichage, mods, SVM).
 - Mises a jour automatiques : les scripts sont dans ce depot. A chaque synchro, si `scripts/`
