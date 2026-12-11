@@ -3766,7 +3766,7 @@
         "createNewProfileTypesBlacklist": [],
         "achievementProfileIdBlacklist": []
       },
-      "serverStartTime": 1797019528,
+      "serverStartTime": 1797019637,
       "customWatermarkLocaleKeys": []
     },
     "GIFTS": {
@@ -13796,7 +13796,7 @@
       "hoursForSkillCrafting": 28800,
       "craftingExpAmount": 12.5,
       "craftingExpForHoursOfCrafting": 3.75,
-      "overrideCraftTimeSeconds": -1,
+      "overrideCraftTimeSeconds": 5,
       "overrideBuildTimeSeconds": -1,
       "updateProfileHideoutWhenActiveWithinMinutes": 90,
       "cultistCircle": {
@@ -38503,5 +38503,5 @@
     }
   },
   "CreatedAt": "2026-12-11T21:05:56.8916754+01:00",
-  "UpdatedAt": "2026-12-11T21:05:56.8916754+01:00"
+  "UpdatedAt": "2026-12-11T21:08:08.7557497+01:00"
 }
