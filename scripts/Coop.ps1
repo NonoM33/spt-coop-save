@@ -165,7 +165,7 @@ function SptCfg-InstallTime {
   $script:SptInstallTime = [datetime]::ParseExact($g.Name, 'yyyyMMddHHmm', $null).AddMinutes(1)
   return $script:SptInstallTime
 }
-function SptCfg-IsEdited($file) { $t = SptCfg-InstallTime; return [bool]($t -and $file.LastWriteTime -gt $t.AddMinutes(2)) }
+function SptCfg-IsEdited($file) { $t = SptCfg-InstallTime; return [bool]($t -and [Math]::Abs(($file.LastWriteTime - $t).TotalMinutes) -gt 3) }
 function SptCfg-IsPristine([string]$key) {
   $p = Key-Path $User $key
   if (-not (Test-Path -LiteralPath $p)) { return $false }
@@ -360,7 +360,8 @@ function Add-ChangeDesc([string]$k, $old, $new) {
   if (Is-SptCfgKey $k) {
     $name = ($k -split '\\')[-1] -replace '\.json$', ''
     if ($null -eq $old) { [void]$script:SyncDesc.Add("serveur $name partage"); return }
-    $d = @(Json-Diff $old $new | Where-Object { $_.OldHas -and $_.NewHas })
+    $all = Json-Diff $old $new
+    $d = @($all | Where-Object { $_.OldHas -and $_.NewHas })
     foreach ($x in ($d | Select-Object -First 3)) { [void]$script:SyncDesc.Add("$name.$($x.Path) $(Json-Show $x.Old) -> $(Json-Show $x.New)") }
     if ($d.Count -gt 3) { [void]$script:SyncDesc.Add("$name +$($d.Count - 3)") }
     if (-not $d.Count) { [void]$script:SyncDesc.Add("serveur $name") }
@@ -1207,7 +1208,7 @@ function Open-SptConfigsPage {
   }
   if (-not $url) { return '~Yellow~' + (T "Aucun serveur ne tourne : lance la partie (1), puis W pour ouvrir la page." 'No server running: start the game (1), then W to open the page.') }
   try { Start-Process $url } catch { return '~Red~' + $_.Exception.Message }
-  return '~Gray~' + (T 'Page ouverte. Change ce que tu veux, puis clique ~White~Enregistrer sur le disque~Gray~ (icône dossier) : c''est partagé avec le groupe à la synchro, et actif au prochain démarrage du serveur (ou aussi tout de suite avec ~White~Appliquer au runtime~Gray~).' 'Page opened. Change what you want, then click ~White~Save to disk~Gray~ (folder icon): shared with the group on sync, active on next server start (or right away with ~White~Apply to runtime~Gray~ too).')
+  return '~Gray~' + (T 'Page ouverte. ~White~Appliquer~Gray~ = tout de suite, mais perdu au redémarrage. Pour garder et partager : enregistre un ~White~preset~Gray~ (icône marque-page), puis ~White~I~Gray~ ici pour l''importer.' 'Page opened. ~White~Apply~Gray~ = right away, but lost on restart. To keep and share: save a ~White~preset~Gray~ (bookmark icon), then ~White~I~Gray~ here to import it.')
 }
 
 function Run-Settings([switch]$Hosting) {
@@ -1251,7 +1252,7 @@ function Run-Settings([switch]$Hosting) {
     Ln
     Ln ("$(KeyCap ([string][char]0x2191 + [char]0x2193)) $(T 'choisir' 'select')  $(KeyCap ([string][char]0x2190 + [char]0x2192)) $(T 'changer' 'change')  $(KeyCap (T 'Entrée' 'Enter')) ~White~$(T 'enregistrer' 'save')" + $(if ($dirty.Count) { " ~Yellow~($($dirty.Count))" } else { '' }) + "~Gray~  $(KeyCap (T 'Échap' 'Esc')) $(T 'retour' 'back')")
     Ln ("$(KeyCap 'A') $(T 'avancé : toutes les valeurs SVM' 'advanced: every SVM value')   $(KeyCap 'G') $(T 'ouvrir Greed (appli SVM)' 'open Greed (SVM app)')")
-    Ln ("$(KeyCap 'W') $(T 'page web du serveur SPT (/configs)' 'SPT server web page (/configs)')  ~DarkGray~$(T 'partagé si tu cliques' 'shared if you click') ~White~$(T 'Enregistrer sur le disque' 'Save to disk')")
+    Ln ("$(KeyCap 'C') $(T 'config du serveur SPT (fichiers)' 'SPT server config (files)')   $(KeyCap 'W') $(T 'page /configs' '/configs page')   $(KeyCap 'I') $(T 'importer un preset de /configs' 'import a /configs preset')")
     Ln ('~DarkGray~' + (Settings-When))
     Screen-End
     $k = Read-Key
@@ -1262,6 +1263,8 @@ function Run-Settings([switch]$Hosting) {
       'LEFT'  { if ($cur) { if ($svm) { $work[$cur.Id] = Step-Move $cur.Steps $work[$cur.Id] -1 } } else { $lang = $(if ($lang -eq 'fr') { 'en' } else { 'fr' }) } }
       'RIGHT' { if ($cur) { if ($svm) { $work[$cur.Id] = Step-Move $cur.Steps $work[$cur.Id] 1 } } else { $lang = $(if ($lang -eq 'fr') { 'en' } else { 'fr' }) } }
       'W'     { $msg = Open-SptConfigsPage }
+      'C'     { if (Run-ServerConfigs) { $saved = $true } }
+      'I'     { $script:ImportSaved = $false; $msg = Run-ImportSicPreset; if ($script:ImportSaved) { $saved = $true } }
       'A'     { if ($svm) { if (Run-SvmAdvanced) { $saved = $true }; $orig = & $load; $work = & $load } else { $msg = '~Yellow~' + (T 'SVM n''est pas installé (Mods > ajouter).' 'SVM is not installed (Mods > add).') } }
       'G'     { if ($svm) { $r = Run-Greed; if ($r) { $msg = $r.Text; if ($r.Saved) { $saved = $true } }; $orig = & $load; $work = & $load } else { $msg = '~Yellow~' + (T 'SVM n''est pas installé (Mods > ajouter).' 'SVM is not installed (Mods > add).') } }
       'ESC'   {
@@ -1283,29 +1286,39 @@ function Run-Settings([switch]$Hosting) {
 }
 
 # ---------------------------------------------------------------------
-#  Avancé : toutes les valeurs du préréglage SVM, modifiables une par une
+#  Éditeur de valeurs JSON (préréglage SVM ou fichier de config du serveur SPT)
+#  $GetPath : { } -> chemin du fichier ; -Svm : règles SVM (sections, champs entiers)
+#  Renvoie $true si quelque chose a été envoyé au groupe
 # ---------------------------------------------------------------------
-function Run-SvmAdvanced {
+function Run-JsonEditor([string]$Title, [scriptblock]$GetPath, [switch]$Svm, [string]$Sub = '') {
   $saved = $false
-  Ensure-SvmPreset | Out-Null
   $edits = [ordered]@{}; $filter = ''; $sel = 0; $msg = ''
+  $c = $null; $view = $null; $items = @(); $dirtyView = $true
   while ($true) {
-    $c = Svm-Read
-    if ($null -eq $c) { Page (T 'Réglages avancés' 'Advanced settings') 'svmadv'; Ln ('~Red~' + (T 'Préréglage SVM illisible.' 'SVM preset unreadable.')); Done-Key; return $saved }
-    $view = Json-Clone $c
-    foreach ($p in @($edits.Keys)) { Json-Set $view $p $edits[$p] }
-    $flat = Json-Flat $view
-    $items = @(foreach ($p in @($flat.Keys)) {
-      if ($p -eq 'PresetNotes') { continue }
-      if ($filter -and $p -notlike "*$filter*") { continue }
-      $sec = ($p -split '\.')[0]
-      $on = if ((Json-Has $view "$sec.Enable$sec") -and $p -ne "$sec.Enable$sec") { Svm-SectionOn $view $sec } else { $true }
-      [pscustomobject]@{ Path = $p; V = $flat[$p].V; On = $on; Edited = $edits.Contains($p) }
-    })
+    if ($null -eq $c) {
+      Page $Title 'jsonedit-load'; Ln ("~Cyan~$(Spin) ~Gray~" + (T 'Lecture...' 'Reading...')); Screen-End
+      $c = Json-Read (& $GetPath)
+      if ($null -eq $c) { Page $Title 'jsonedit'; Ln ('~Red~' + (T 'Fichier introuvable ou illisible.' 'File not found or unreadable.')); Done-Key; return $saved }
+      $dirtyView = $true
+    }
+    if ($dirtyView) {
+      $view = Json-Clone $c
+      foreach ($p in @($edits.Keys)) { Json-Set $view $p $edits[$p] }
+      $flat = Json-Flat $view
+      $items = @(foreach ($p in @($flat.Keys)) {
+        if ($p -eq 'PresetNotes') { continue }
+        if ($filter -and $p -notlike "*$filter*") { continue }
+        $on = $true
+        if ($Svm) { $sec = ($p -split '\.')[0]; if ((Json-Has $view "$sec.Enable$sec") -and $p -ne "$sec.Enable$sec") { $on = Svm-SectionOn $view $sec } }
+        [pscustomobject]@{ Path = $p; V = $flat[$p].V; On = $on; Edited = $edits.Contains($p) }
+      })
+      $dirtyView = $false
+    }
     $head = {
       Mods-Head
-      Ln "~Cyan~$([char]0x25A0) ~White~$(T 'Réglages avancés' 'Advanced settings')  ~DarkGray~SVM $(Svm-PresetName)$(if ($filter) { "  ~Yellow~$(T 'filtre' 'filter') : $filter" })"
-      Ln ('~DarkGray~' + (T 'gris = section coupée (Enable... = false) : sans effet tant qu''elle est coupée' 'grey = section switched off (Enable... = false): no effect while off'))
+      Ln "~Cyan~$([char]0x25A0) ~White~$Title  ~DarkGray~$Sub$(if ($filter) { "  ~Yellow~$(T 'filtre' 'filter') : $filter" })"
+      if ($Svm) { Ln ('~DarkGray~' + (T 'gris = section coupée (Enable... = false) : sans effet tant qu''elle est coupée' 'grey = section switched off (Enable... = false): no effect while off')) }
+      else { Ln ('~DarkGray~' + (T 'actif au prochain démarrage du serveur ; partagé avec le groupe' 'active on next server start; shared with the group')) }
       if ($msg) { Ln $msg }
       Ln
     }
@@ -1317,53 +1330,165 @@ function Run-SvmAdvanced {
     }
     $foot = @(
       "$(KeyCap (T 'Entrée' 'Enter')) $(T 'modifier' 'edit')  $(KeyCap 'N') $(T 'ajouter une valeur' 'add a value')  $(KeyCap 'R') $(T 'rechercher' 'search')  $(KeyCap 'S') ~White~$(T 'envoyer au groupe' 'send to group')" + $(if ($edits.Count) { " ~Yellow~($($edits.Count))" } else { '' }),
-      "$(KeyCap (T 'Échap' 'Esc')) $(T 'retour' 'back')   ~DarkGray~$(T 'liste complète des valeurs : Greed (G) ou le manuel SVM' 'full list of values: Greed (G) or the SVM manual')"
+      "$(KeyCap (T 'Échap' 'Esc')) $(T 'retour' 'back')"
     )
-    $r = Show-List -Name 'svmadv' -Head $head -Title ((T '{0} valeurs' '{0} values') -f $items.Count) -Items $items -Render $render -Footer $foot -Keys @('N', 'R', 'S') -Start $sel -Visible 15 -Empty (T 'aucune valeur' 'no value')
+    $r = Show-List -Name 'jsonedit' -Head $head -Title ((T '{0} valeurs' '{0} values') -f $items.Count) -Items $items -Render $render -Footer $foot -Keys @('N', 'R', 'S') -Start $sel -Visible 15 -Empty (T 'aucune valeur' 'no value')
     $sel = $r.Index; $msg = ''
+    $intOnly = { param($path, $old) if ($Svm) { Svm-IsIntField $path } else { ($old -is [int]) -or ($old -is [int64]) -or ($old -is [int16]) } }
     switch ($r.Key) {
       'ENTER' {
         $it = $items[$r.Index]
-        if ($it.V -is [bool]) { $edits[$it.Path] = -not $it.V; continue }
-        if ($null -ne $it.V -and -not ($it.V -is [ValueType]) -and -not ($it.V -is [string])) { $msg = '~Yellow~' + (T 'Liste : à modifier dans Greed (G).' 'List: edit it in Greed (G).'); continue }
+        if ($it.V -is [bool]) { $edits[$it.Path] = -not $it.V; $dirtyView = $true; continue }
+        if ($null -ne $it.V -and -not ($it.V -is [ValueType]) -and -not ($it.V -is [string])) { $msg = '~Yellow~' + (T 'Liste : non modifiable ici.' 'List: not editable here.'); continue }
         $in = Read-Line ((T '{0} (actuel {1}, Entrée vide = annuler)' '{0} (now {1}, empty = cancel)') -f $it.Path, (Json-Show $it.V))
         if (-not $in.Trim()) { continue }
-        $pv = Json-Parse $in $it.V -IntOnly:(Svm-IsIntField $it.Path)
+        $pv = Json-Parse $in $it.V -IntOnly:(& $intOnly $it.Path $it.V)
         if (-not $pv.Ok) { $msg = '~Red~' + $pv.Why; continue }
-        $edits[$it.Path] = $pv.V
+        $edits[$it.Path] = $pv.V; $dirtyView = $true
       }
       'N' {
-        $path = (Read-Line (T 'Chemin de la valeur (ex. Hideout.BitcoinTime ; Entrée vide = annuler)' 'Value path (e.g. Hideout.BitcoinTime; empty = cancel)')).Trim()
+        $path = (Read-Line (T 'Chemin de la valeur (ex. Section.Valeur ; Entrée vide = annuler)' 'Value path (e.g. Section.Value; empty = cancel)')).Trim()
         if (-not $path) { continue }
-        if ($path -notmatch '^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$') { $msg = '~Red~' + (T 'Chemin invalide : Section.Valeur (ex. Hideout.BitcoinTime).' 'Invalid path: Section.Value (e.g. Hideout.BitcoinTime).'); continue }
+        if ($path -notmatch '^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$') { $msg = '~Red~' + (T 'Chemin invalide : Section.Valeur.' 'Invalid path: Section.Value.'); continue }
         $in = Read-Line ((T 'Valeur pour {0}' 'Value for {0}') -f $path)
         if (-not $in.Trim()) { continue }
         $old = Json-Get $view $path
-        $pv = Json-Parse $in $old -IntOnly:(Svm-IsIntField $path)
+        $pv = Json-Parse $in $old -IntOnly:(& $intOnly $path $old)
         if (-not $pv.Ok) { $msg = '~Red~' + $pv.Why; continue }
-        $edits[$path] = $pv.V
-        $sec = ($path -split '\.')[0]
-        if ((Json-Has $view "$sec.Enable$sec") -and -not (Svm-SectionOn $view $sec) -or (-not (Json-Has $view "$sec.Enable$sec") -and $path -ne "$sec.Enable$sec")) {
-          $msg = '~Yellow~' + ((T 'Pense à activer la section : {0}.Enable{0} = true' 'Remember to switch the section on: {0}.Enable{0} = true') -f $sec)
+        $edits[$path] = $pv.V; $dirtyView = $true
+        if ($Svm) {
+          $sec = ($path -split '\.')[0]
+          if (((Json-Has $view "$sec.Enable$sec") -and -not (Svm-SectionOn $view $sec)) -or (-not (Json-Has $view "$sec.Enable$sec") -and $path -ne "$sec.Enable$sec")) {
+            $msg = '~Yellow~' + ((T 'Pense à activer la section : {0}.Enable{0} = true' 'Remember to switch the section on: {0}.Enable{0} = true') -f $sec)
+          }
         }
       }
-      'R' { $filter = (Read-Line (T 'Rechercher (ex. Hideout, Bitcoin, Insurance ; Entrée vide = tout)' 'Search (e.g. Hideout, Bitcoin, Insurance; empty = all)')).Trim(); $sel = 0 }
+      'R' { $filter = (Read-Line (T 'Rechercher (Entrée vide = tout)' 'Search (empty = all)')).Trim(); $sel = 0; $dirtyView = $true }
       { $_ -eq 'S' -or $_ -eq 'ESC' } {
         if (-not $edits.Count) { if ($r.Key -eq 'ESC') { return $saved }; continue }
         if ($r.Key -eq 'ESC' -and -not (Ask-YesNo ((T 'Envoyer {0} changement(s) au groupe ?' 'Send {0} change(s) to the group?') -f $edits.Count))) { return $saved }
         $todo = $edits
         $res = Save-GroupChange {
-          $p = Svm-PresetPath; $c2 = Json-Read $p
-          if ($null -eq $c2) { throw (T 'préréglage SVM illisible' 'SVM preset unreadable') }
+          $p = & $GetPath; $c2 = Json-Read $p
+          if ($null -eq $c2) { throw (T 'fichier illisible' 'file unreadable') }
           foreach ($q in @($todo.Keys)) { Json-Set $c2 $q $todo[$q] }
           Write-Utf8 $p (Json-Text $c2)
         }
         $msg = $res.Text
-        if ($res.Ok) { $saved = $true; $edits = [ordered]@{} }
-        if ($r.Key -eq 'ESC') { Page (T 'Réglages avancés' 'Advanced settings') 'svmadv-done'; Ln $msg; Done-Key; return $saved }
+        if ($res.Ok) { $saved = $true; $edits = [ordered]@{}; $c = $null }
+        if ($r.Key -eq 'ESC') { Page $Title 'jsonedit-done'; Ln $msg; Done-Key; return $saved }
       }
     }
   }
+}
+function Run-SvmAdvanced {
+  Ensure-SvmPreset | Out-Null
+  return (Run-JsonEditor -Title (T 'Réglages avancés' 'Advanced settings') -GetPath { Svm-PresetPath } -Svm -Sub "SVM $(Svm-PresetName)")
+}
+
+# ---------------------------------------------------------------------
+#  Config du serveur SPT (SPT_Data\configs) : choisir un fichier puis l'éditer
+# ---------------------------------------------------------------------
+function Run-ServerConfigs {
+  $saved = $false; $sel = 0
+  while ($true) {
+    $files = @(Get-ChildItem -LiteralPath $SptCfgDir -File -Filter *.json -ErrorAction SilentlyContinue | Where-Object { $SptCfgSkip -notcontains $_.Name } | Sort-Object Name)
+    if (-not $files.Count) { Page (T 'Config du serveur SPT' 'SPT server config') 'srvcfg'; Ln ('~Yellow~' + (T 'Dossier SPT_Data\configs introuvable.' 'SPT_Data\configs folder not found.')); Done-Key; return $saved }
+    $render = {
+      param($f, $i, $isSel)
+      $shared = Test-Path -LiteralPath (Join-Path $Save ($SptCfgKey + $f.Name))
+      "~$(if ($isSel) { 'White' } else { 'Gray' })~$(Pad $f.Name 28) " + $(if ($shared) { "~Yellow~$(T 'réglé par le groupe' 'set by the group')" } else { "~DarkGray~$(T 'origine' 'stock')" })
+    }
+    $head = { Mods-Head; Ln "~Cyan~$([char]0x25A0) ~White~$(T 'Config du serveur SPT' 'SPT server config')  ~DarkGray~SPT_Data\configs"; Ln ('~DarkGray~' + (T 'Ce que la page /configs ne sait pas garder : ici c''est écrit sur le disque et partagé.' 'What the /configs page cannot keep: here it is written to disk and shared.')); Ln }
+    $r = Show-List -Name 'srvcfg' -Head $head -Title ((T '{0} fichiers' '{0} files') -f $files.Count) -Items $files -Render $render -Footer @("$(KeyCap (T 'Entrée' 'Enter')) $(T 'ouvrir' 'open')   $(KeyCap (T 'Échap' 'Esc')) $(T 'retour' 'back')") -Start $sel -Visible 15
+    $sel = $r.Index
+    if ($r.Key -eq 'ESC') { return $saved }
+    $f = $files[$r.Index]
+    $path = $f.FullName
+    if (Run-JsonEditor -Title (T 'Config du serveur SPT' 'SPT server config') -GetPath ([scriptblock]::Create("'" + $path.Replace("'", "''") + "'")) -Sub $f.Name) { $saved = $true }
+  }
+}
+
+# ---------------------------------------------------------------------
+#  Importer un preset de la page /configs (SIC)
+#  La page ne sait pas enregistrer les configs de SPT sur le disque : seulement en
+#  mémoire ("Appliquer") ou dans un preset (icône marque-page). Un preset contient
+#  TOUTES les configs telles qu'en mémoire, y compris ce que les mods (SVM, SAIN,
+#  Questing Bots...) y changent au démarrage : on montre les différences fichier
+#  par fichier et on ne garde que ce que la personne reconnaît.
+# ---------------------------------------------------------------------
+$script:SicFiles = @{ AIRDROP = 'airdrop'; BACKUP = 'backup'; BOT = 'bot'; BTR_DELIVERY = 'btrdelivery'; PMC = 'pmc'; CORE = 'core'; HEALTH = 'health'; HIDEOUT = 'hideout'
+  IN_RAID = 'inraid'; INSURANCE = 'insurance'; INVENTORY = 'inventory'; ITEM = 'item'; LOCALE = 'locale'; LOCATION = 'location'; LOOT = 'loot'; MATCH = 'match'; PLAYERSCAV = 'playerscav'
+  PMC_CHAT_RESPONSE = 'pmcchatresponse'; QUEST = 'quest'; RAGFAIR = 'ragfair'; REPAIR = 'repair'; SCAVCASE = 'scavcase'; TRADER = 'trader'; WEATHER = 'weather'
+  SEASONAL_EVENT = 'seasonalevents'; LOST_ON_DEATH = 'lostondeath'; GIFTS = 'gifts' }
+# Lit un preset (gros fichier : Windows PowerShell refuse ConvertFrom-Json au-delà de 2 Mo)
+# Renvoie @{ Name ; Configs = @{ HIDEOUT = <objet> ... } }
+function Read-SicPreset([string]$path) {
+  $txt = [IO.File]::ReadAllText($path)
+  $res = [pscustomobject]@{ Name = ''; Configs = [ordered]@{} }
+  if ($PSVersionTable.PSVersion.Major -ge 6) {
+    $o = $txt | ConvertFrom-Json
+    $res.Name = [string]$o.Name
+    foreach ($p in @($o.Configs.PSObject.Properties)) { $res.Configs[$p.Name] = $p.Value }
+    return $res
+  }
+  Add-Type -AssemblyName System.Web.Extensions
+  $ser = New-Object System.Web.Script.Serialization.JavaScriptSerializer
+  $ser.MaxJsonLength = [int]::MaxValue; $ser.RecursionLimit = 1000
+  $o = $ser.DeserializeObject($txt)
+  $res.Name = [string]$o['Name']
+  foreach ($k in @($o['Configs'].Keys)) { $res.Configs[$k] = ($ser.Serialize($o['Configs'][$k]) | ConvertFrom-Json) }
+  return $res
+}
+function Run-ImportSicPreset {
+  $dir = Join-Path $User 'config-presets'
+  $list = @(Get-ChildItem -LiteralPath $dir -File -Filter *.json -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | ForEach-Object {
+    $n = $_.BaseName; try { $head = [IO.File]::ReadAllText($_.FullName).Substring(0, [Math]::Min(600, $_.Length)); if ($head -match '"Name"\s*:\s*"([^"]*)"') { $n = $Matches[1] } } catch {}
+    [pscustomobject]@{ Path = $_.FullName; Name = $n; When = $_.LastWriteTime }
+  })
+  if (-not $list.Count) {
+    return ('~Yellow~' + (T 'Aucun preset. Sur la page /configs : fais tes changements, Appliquer, puis enregistre un preset (icône marque-page à côté du nom du preset), et reviens ici (I).' 'No preset. On the /configs page: make your changes, Apply, then save a preset (bookmark icon next to the preset name), and come back here (I).'))
+  }
+  $head = { Mods-Head; Ln "~Cyan~$([char]0x25A0) ~White~$(T 'Importer un preset de la page /configs' 'Import a /configs page preset')"; Ln }
+  $r = Show-List -Name 'sicpresets' -Head $head -Title (T 'Presets' 'Presets') -Items $list -Render { param($it, $i, $s) "~White~$(Pad $it.Name 36) ~DarkGray~$($it.When.ToString('dd/MM HH:mm'))" } -Footer @("$(KeyCap (T 'Entrée' 'Enter')) $(T 'importer' 'import')   $(KeyCap (T 'Échap' 'Esc')) $(T 'retour' 'back')")
+  if ($r.Key -ne 'ENTER') { return '' }
+  $pick = $list[$r.Index]
+  Page (T 'Importer un preset' 'Import a preset') 'sicimport'; Ln ("~Cyan~$(Spin) ~Gray~" + (T 'Lecture du preset et comparaison avec les fichiers...' 'Reading the preset and comparing with the files...')); Screen-End
+  try { $pr = Read-SicPreset $pick.Path } catch { return ('~Red~' + (T 'Preset illisible : ' 'Unreadable preset: ') + $_.Exception.Message) }
+  $found = @()
+  foreach ($id in @($pr.Configs.Keys)) {
+    $fn = $script:SicFiles[$id]
+    if (-not $fn -or "$fn.json" -eq 'http.json') { continue }
+    $fp = Join-Path $SptCfgDir "$fn.json"
+    $disk = Json-Read $fp
+    if ($null -eq $disk) { continue }
+    $all = Json-Diff $disk $pr.Configs[$id]
+    $d = @($all | Where-Object { $_.OldHas -and $_.NewHas })   # valeurs changées (pas les ajouts du sérialiseur)
+    if ($d.Count) { $found += [pscustomobject]@{ File = "$fn.json"; Path = $fp; Diff = $d } }
+  }
+  if (-not $found.Count) { return ("~Green~$($script:Ok) " + (T 'Ce preset ne change rien par rapport aux fichiers actuels.' 'This preset changes nothing compared to the current files.')) }
+  $keep = @()
+  $i = 0
+  foreach ($f in $found) {
+    $i++
+    Page ((T 'Importer « {0} »  ({1}/{2})' 'Import "{0}"  ({1}/{2})') -f $pick.Name, $i, $found.Count) 'sicimport'
+    Box-Top ("$($f.File)  -  " + ((T '{0} valeur(s) différente(s)' '{0} different value(s)') -f $f.Diff.Count))
+    foreach ($x in @($f.Diff | Select-Object -First 14)) { Box-Ln ("~Gray~$(Pad $x.Path 42) ~DarkGray~$(Pad (Json-Show $x.Old) 10) ~Gray~$([char]0x2192) ~Yellow~$(Json-Show $x.New)") }
+    if ($f.Diff.Count -gt 14) { Box-Ln ("~DarkGray~+ $($f.Diff.Count - 14)") }
+    Box-Bot
+    Ln ('~DarkGray~' + (T "Des différences que tu ne reconnais pas viennent sans doute d'un mod (SVM, SAIN, Questing Bots...) qui change les configs au démarrage : dans ce cas, réponds N." "Differences you don't recognise probably come from a mod (SVM, SAIN, Questing Bots...) that changes configs at startup: then answer N."))
+    if (Ask-YesNo (T 'Garder ces changements pour le groupe ?' 'Keep these changes for the group?')) { $keep += $f }
+  }
+  if (-not $keep.Count) { return ('~DarkGray~' + (T 'Rien importé.' 'Nothing imported.')) }
+  $res = Save-GroupChange {
+    foreach ($f in $keep) {
+      $c2 = Json-Read $f.Path
+      foreach ($x in $f.Diff) { Json-Set $c2 $x.Path $x.New }
+      Write-Utf8 $f.Path (Json-Text $c2)
+    }
+  }
+  $script:ImportSaved = $res.Ok
+  return $res.Text
 }
 
 # ---------------------------------------------------------------------
