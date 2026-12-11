@@ -647,7 +647,7 @@ function Show-Dashboard {
   }
   Box-Bot
   # --- groupe ---
-  Box-Top (T 'GROUPE' 'GROUP') 'DarkCyan' $(if ($gs.Ok -and $gs.Preset -ne 'SPT-Coop') { "~DarkGray~preset ~White~$($gs.Preset)" } else { '' })
+  Box-Top (T 'GROUPE' 'GROUP') 'DarkCyan' $(if ($gs.Ok -and $gs.Preset -notin 'SPT-Coop', 'SPT_Coop') { "~DarkGray~preset ~White~$($gs.Preset)" } else { '' })
   $v = $gs.Values
   $val = { param($id) $s = Find-GroupSetting $id; $c = if ([Math]::Abs($v[$id] - $s.Vanilla) -gt 1e-6) { 'Yellow' } else { 'White' }; "~$c~$(Fmt-Setting $s $v[$id] -Short)" }
   if ($gs.Ok) {
@@ -1477,6 +1477,7 @@ function Run-Greed {
   Invoke-Sync -Policy $(if ($hosting) { 'LocalWins' } else { 'Auto' }) -Lock $(if ($hosting) { 'keep' } else { '' }) -Msg 'synchro' | Out-Null
   Ensure-SvmPreset | Out-Null
   $name = Svm-PresetName
+  $badName = $name -match '\W'   # Greed refuse d'enregistrer sous un nom avec un symbole (tiret...)
   # Greed s'ouvre directement sur le préréglage du groupe (sinon il part d'un "Noname" vide)
   try { [IO.File]::WriteAllText((Join-Path $Spt 'GreedConfig'), "true,$name", (New-Object Text.UTF8Encoding $false)) } catch {}
   $before = @{}; foreach ($k in (Get-Keys $User)) { if (Is-SvmKey $k) { $before[$k] = Get-Hash $User $k } }
@@ -1487,6 +1488,7 @@ function Run-Greed {
   Box-Ln ("~Cyan~3 ~Gray~" + (T 'Ferme Greed : SPT Coop envoie tout au groupe.' 'Close Greed: SPT Coop sends everything to the group.'))
   Box-Bot
   Ln ('~Yellow~' + (T "Garde le même nom de préréglage, et ne lance pas le serveur depuis Greed : passe par SPT Coop." "Keep the same preset name, and don't start the server from Greed: use SPT Coop."))
+  if ($badName) { Ln ('~Yellow~' + ((T "Greed refuse le nom « {0} » (symbole) : enregistre sous un nom sans tiret, ex. {1}. Il deviendra le préréglage du groupe." "Greed rejects the name '{0}' (symbol): save under a name without a dash, e.g. {1}. It becomes the group preset.") -f $name, ($name -replace '\W', '_'))) }
   Ln
   Ln ("~Cyan~$(Spin) ~Gray~" + (T 'En attente de la fermeture de Greed...' 'Waiting for Greed to close...'))
   Screen-End
@@ -1535,7 +1537,7 @@ function Run-Menu {
   Recover-IfNeeded
   Apply-Mods | Out-Null
   if (-not (Test-GameOrServer) -and -not (Test-CanEditMods)) {
-    if (Ensure-SvmPreset) { Invoke-Sync -Policy Auto -Msg 'SVM : preset SPT-Coop' | Out-Null }
+    if (Ensure-SvmPreset) { Invoke-Sync -Policy Auto -Msg 'SVM : preset SPT_Coop' | Out-Null }
   }
   Set-FikaForceIp (Get-MyIp)
   Update-LauncherServers

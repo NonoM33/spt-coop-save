@@ -80,7 +80,7 @@ function Find-GroupSetting([string]$id) { foreach ($s in $script:GroupSettings) 
 function Svm-Installed { Test-Path -LiteralPath (Join-Path $script:SvmDir 'Loader') }
 function Svm-PresetName([string]$root = $User) {
   $loader = Join-Path $root 'mods\[SVM] Server Value Modifier\Loader\loader.json'
-  $name = 'SPT-Coop'
+  $name = 'SPT_Coop'
   $l = Json-Read $loader
   if ($l -and $l.CurrentlySelectedPreset -and [string]$l.CurrentlySelectedPreset -ne 'null') { $name = [string]$l.CurrentlySelectedPreset }
   return $name
@@ -284,14 +284,15 @@ function Join-Changes($list, [int]$max = 4) {
 }
 
 # SVM sans préréglage = SVM inactif ("Preset or/and Loader is not found or null").
-# On crée le préréglage partagé SPT-Coop (valeurs vanilla) et on le sélectionne.
+# On crée le préréglage partagé SPT_Coop (valeurs vanilla) et on le sélectionne.
+# (nom sans tiret : Greed refuse d'enregistrer un préréglage dont le nom a un symbole)
 function Ensure-SvmPreset {
   if (-not (Svm-Installed)) { return $false }
   $loader = Join-Path $script:SvmDir 'Loader\loader.json'
   $name = $null
   try { $name = (Get-Content -LiteralPath $loader -Raw | ConvertFrom-Json).CurrentlySelectedPreset } catch {}
   if ($name -and $name -ne 'null' -and (Test-Path -LiteralPath (Join-Path $script:SvmDir "Presets\$name.json"))) { return $false }
-  $p = Join-Path $script:SvmDir 'Presets\SPT-Coop.json'
+  $p = Join-Path $script:SvmDir 'Presets\SPT_Coop.json'
   if (-not (Test-Path -LiteralPath $p)) {
     [IO.Directory]::CreateDirectory((Split-Path $p)) | Out-Null
     $v = $script:SvmVanilla
@@ -306,6 +307,6 @@ function Ensure-SvmPreset {
     }
     Write-Utf8 $p (ConvertTo-Json $o -Depth 6)
   }
-  Write-Utf8 $loader '{"CurrentlySelectedPreset":"SPT-Coop"}'
+  Write-Utf8 $loader '{"CurrentlySelectedPreset":"SPT_Coop"}'
   return $true
 }
